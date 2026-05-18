@@ -1,0 +1,330 @@
+"""
+Submission endpoints.
+
+POST /assignments/{assignment_id}/submit                -> student uploads (replaces on re-submit)
+GET  /assignments/{assignment_id}/submissions           -> instructor lists ALL submissions
+GET  /assignments/{assignment_id}/submissions/mine      -> student sees their own
+GET  /submissions/{submission_id}/download              -> instructor OR submitter
+"""
+
+import os
+import uuid
+from datetime import datetime, timezone
+from typing import Annotated, Any, Optional
+
+from bson import ObjectId
+from bson.errors import InvalidId
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    UploadFile,
+    status,
+)
+from fastapi.responses import FileResponse
+
+from app.config import settings
+from app.core.dependencies import get_current_user
+from app.database import (
+    assignments_collection,
+    courses_collection,
+    enrollments_collection,
+    submissions_collection,
+)
+from app.models.submission import SubmissionResponse
+from app.routers.materials import ALLOWED_DOCUMENT_TYPES
+
+
+router = APIRouter(tags=["submissions"])
+
+
+# ============================================================
+# Whitelist: submissions accept the same documents AS materials, plus .zip
+# ============================================================
+ALLOWED_SUBMISSION_TYPES: dict[str, list[str]] = {
+    **ALLOWED_DOCUMENT_TYPES,
+    "application/zip": [".zip"],
+    "application/x-zip-compressed": [".zip"],  # Windows sometimes reports this
+}
+
+
+# ============================================================
+# Helpers
+# ============================================================
+
+def _parse_object_id(raw: str, field_name: str = "id") -> ObjectId:
+    try:
+        return ObjectId(raw)
+    except (InvalidId, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid {field_name} format.",
+        )
+
+
+def _submission_to_response(s: dict[str, Any]) -> SubmissionResponse:
+    return SubmissionResponse(
+        id=str(s["_id"]),
+        assignment_id=str(s["assignment_id"]),
+        student_id=str(s["student_id"]),
+        file_path=s["file_path"],
+        original_filename=s["original_filename"],
+        mime_type=s["mime_type"],
+        submitted_at=s["submitted_at"],
+        is_late=s["is_late"],
+    )
+
+
+async def _get_assignment_or_404(assignment_oid: ObjectId) -> dict[str, Any]:
+    a = await assignments_collection.find_one({"_id": assignment_oid})
+    if a is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Assignment not found.",
+        )
+    return a
+
+
+async def _is_enrolled(course_oid: ObjectId, user_oid: ObjectId) -> bool:
+    enrollment = await enrollments_collection.find_one(
+        {"course_id": course_oid, "student_id": user_oid}
+    )
+    return enrollment is not None
+
+
+# ============================================================
+# Endpoints
+# ============================================================
+
+@router.post(
+    "/assignments/{assignment_id}/submit",
+    response_model=SubmissionResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit (or re-submit) a file for an assignment — enrolled students",
+)
+async def submit_assignment(
+    assignment_id: str,
+    file: Annotated[UploadFile, File()],
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+) -> SubmissionResponse:
+    """
+    Any user enrolled in the course can submit. Re-submitting REPLACES the
+    previous file (old file is deleted from disk).
+    Submissions after the due_date are allowed but marked is_late = true.
+    """
+    a_oid = _parse_object_id(assignment_id, "assignment id")
+    assignment = await _get_assignment_or_404(a_oid)
+    course_oid = assignment["course_id"]
+
+    # Caller must be enrolled. (Instructors of the course cannot submit
+    # to their own assignment — same logic as enrollment.)
+    course = await courses_collection.find_one({"_id": course_oid})
+    if course is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Course for this assignment is missing.",
+        )
+    if course["instructor_id"] == current_user["_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Instructors cannot submit to their own assignment.",
+        )
+    if not await _is_enrolled(course_oid, current_user["_id"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You must be enrolled in this course to submit.",
+        )
+
+    # Validate file.
+    if file.content_type not in ALLOWED_SUBMISSION_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Unsupported submission file type. Allowed: PDF, Word, "
+                "PowerPoint, Excel, ZIP."
+            ),
+        )
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in ALLOWED_SUBMISSION_TYPES[file.content_type]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Filename extension '{ext or '(none)'}' does not match "
+                f"declared content type '{file.content_type}'."
+            ),
+        )
+
+    contents = await file.read()
+    if len(contents) > settings.MAX_UPLOAD_BYTES:
+        max_mb = settings.MAX_UPLOAD_BYTES // (1024 * 1024)
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"File too large. Max {max_mb} MB.",
+        )
+
+    # Save new file on disk with a UUID name.
+    os.makedirs(settings.UPLOAD_DIR, exist_ok=True)
+    stored_name = f"{uuid.uuid4().hex}{ext}"
+    full_path = os.path.join(settings.UPLOAD_DIR, stored_name)
+    with open(full_path, "wb") as out:
+        out.write(contents)
+
+    now = datetime.now(timezone.utc)
+    # Compare with due_date, normalize to tz-aware for safety.
+    due = assignment["due_date"]
+    if isinstance(due, datetime) and due.tzinfo is None:
+        due = due.replace(tzinfo=timezone.utc)
+    is_late = now > due
+
+    # Upsert: replace previous submission if any (and clean up old file).
+    existing = await submissions_collection.find_one(
+        {"assignment_id": a_oid, "student_id": current_user["_id"]}
+    )
+
+    if existing is not None:
+        # Delete the previous file from disk (best effort).
+        old_path = os.path.join(settings.UPLOAD_DIR, existing["file_path"])
+        try:
+            if os.path.exists(old_path):
+                os.remove(old_path)
+        except OSError:
+            pass
+
+        await submissions_collection.update_one(
+            {"_id": existing["_id"]},
+            {"$set": {
+                "file_path": stored_name,
+                "original_filename": file.filename,
+                "mime_type": file.content_type,
+                "submitted_at": now,
+                "is_late": is_late,
+            }},
+        )
+        doc = await submissions_collection.find_one({"_id": existing["_id"]})
+        return _submission_to_response(doc)
+
+    # Fresh submission.
+    doc: dict[str, Any] = {
+        "assignment_id": a_oid,
+        "student_id": current_user["_id"],
+        "file_path": stored_name,
+        "original_filename": file.filename,
+        "mime_type": file.content_type,
+        "submitted_at": now,
+        "is_late": is_late,
+    }
+    result = await submissions_collection.insert_one(doc)
+    doc["_id"] = result.inserted_id
+    return _submission_to_response(doc)
+
+
+@router.get(
+    "/assignments/{assignment_id}/submissions",
+    response_model=list[SubmissionResponse],
+    summary="List all submissions for an assignment (owning instructor only)",
+)
+async def list_assignment_submissions(
+    assignment_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+) -> list[SubmissionResponse]:
+    a_oid = _parse_object_id(assignment_id, "assignment id")
+    assignment = await _get_assignment_or_404(a_oid)
+
+    # Only the course's instructor (or an admin) can see all submissions.
+    course = await courses_collection.find_one({"_id": assignment["course_id"]})
+    if course is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Course for this assignment is missing.",
+        )
+
+    is_owner = course["instructor_id"] == current_user["_id"]
+    is_admin = current_user["role"] == "admin"
+    if not (is_owner or is_admin):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the course's instructor can view all submissions.",
+        )
+
+    docs = await submissions_collection.find(
+        {"assignment_id": a_oid}
+    ).sort("submitted_at", -1).to_list(length=None)
+
+    return [_submission_to_response(s) for s in docs]
+
+
+@router.get(
+    "/assignments/{assignment_id}/submissions/mine",
+    response_model=Optional[SubmissionResponse],
+    summary="Get my submission for this assignment (enrolled students)",
+)
+async def get_my_submission(
+    assignment_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+) -> Optional[SubmissionResponse]:
+    a_oid = _parse_object_id(assignment_id, "assignment id")
+    assignment = await _get_assignment_or_404(a_oid)
+
+    if not await _is_enrolled(assignment["course_id"], current_user["_id"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You must be enrolled in this course.",
+        )
+
+    s = await submissions_collection.find_one(
+        {"assignment_id": a_oid, "student_id": current_user["_id"]}
+    )
+    if s is None:
+        return None
+    return _submission_to_response(s)
+
+
+@router.get(
+    "/submissions/{submission_id}/download",
+    summary="Download a submission file (course instructor OR the submitter)",
+)
+async def download_submission(
+    submission_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+) -> FileResponse:
+    s_oid = _parse_object_id(submission_id, "submission id")
+    submission = await submissions_collection.find_one({"_id": s_oid})
+    if submission is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Submission not found.",
+        )
+
+    # Permission: the submitter themselves, OR the course's instructor, OR admin.
+    is_submitter = submission["student_id"] == current_user["_id"]
+    allowed = is_submitter or current_user["role"] == "admin"
+
+    if not allowed:
+        # Check if caller is the instructor of the course this submission belongs to.
+        assignment = await assignments_collection.find_one(
+            {"_id": submission["assignment_id"]}
+        )
+        if assignment is not None:
+            course = await courses_collection.find_one({"_id": assignment["course_id"]})
+            if course is not None and course["instructor_id"] == current_user["_id"]:
+                allowed = True
+
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You don't have access to this submission.",
+        )
+
+    full_path = os.path.join(settings.UPLOAD_DIR, submission["file_path"])
+    if not os.path.exists(full_path):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="File missing on the server.",
+        )
+
+    return FileResponse(
+        full_path,
+        media_type=submission.get("mime_type") or "application/octet-stream",
+        filename=submission.get("original_filename") or submission["file_path"],
+    )

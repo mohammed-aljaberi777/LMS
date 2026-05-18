@@ -1,0 +1,70 @@
+/**
+ * Live session endpoint wrappers + status helpers.
+ *
+ * Status is computed on the client. We never store "live now" in the DB —
+ * a session moves through Upcoming → Live → Ended automatically based on
+ * the current clock.
+ */
+
+import { api } from "./client";
+
+export async function listMyLiveSessions() {
+  const { data } = await api.get("/me/live-sessions");
+  return data;
+}
+
+export async function listCourseLiveSessions(courseId) {
+  const { data } = await api.get(`/courses/${courseId}/live-sessions`);
+  return data;
+}
+
+export async function getLiveSession(sessionId) {
+  const { data } = await api.get(`/live-sessions/${sessionId}`);
+  return data;
+}
+
+export async function createLiveSession(courseId, payload) {
+  const { data } = await api.post(
+    `/courses/${courseId}/live-sessions`,
+    payload,
+  );
+  return data;
+}
+
+export async function updateLiveSession(sessionId, payload) {
+  const { data } = await api.patch(`/live-sessions/${sessionId}`, payload);
+  return data;
+}
+
+export async function deleteLiveSession(sessionId) {
+  await api.delete(`/live-sessions/${sessionId}`);
+}
+
+// ---------- client-side helpers ----------
+
+export function sessionStatus(session, now = new Date()) {
+  const start = new Date(session.start_time);
+  const end = new Date(start.getTime() + session.duration_minutes * 60_000);
+  if (now < start) return "upcoming";
+  if (now < end) return "live";
+  return "ended";
+}
+
+/** Students can click Join from 10 minutes before start until end. */
+export function canJoinNow(session, now = new Date()) {
+  const start = new Date(session.start_time);
+  const end = new Date(start.getTime() + session.duration_minutes * 60_000);
+  const earlyWindow = new Date(start.getTime() - 10 * 60_000);
+  return now >= earlyWindow && now < end;
+}
+
+const PROVIDER_LABEL = {
+  zoom: "Zoom",
+  google_meet: "Google Meet",
+  teams: "Microsoft Teams",
+  other: "External link",
+};
+
+export function providerLabel(p) {
+  return PROVIDER_LABEL[p] || "External link";
+}

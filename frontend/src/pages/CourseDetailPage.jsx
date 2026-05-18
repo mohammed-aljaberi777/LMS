@@ -1,0 +1,488 @@
+/**
+ * CourseDetailPage — single course view with materials section.
+ *
+ * Sections:
+ *  1. Header (back button)
+ *  2. Course info card (title, description, category, enroll/owner status)
+ *  3. Materials section
+ *     - For owner: Upload Document / Add Video buttons
+ *     - For viewers with access: list of materials with download/open
+ *     - For non-enrolled: a hint to enrol first
+ */
+
+import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  Divider,
+  Paper,
+  Snackbar,
+  Stack,
+  Typography,
+} from "@mui/material";
+import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
+import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
+import UploadFileRoundedIcon from "@mui/icons-material/UploadFileRounded";
+import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
+import CampaignRoundedIcon from "@mui/icons-material/CampaignRounded";
+import VideocamRoundedIcon from "@mui/icons-material/VideocamRounded";
+import AddRoundedIcon from "@mui/icons-material/AddRounded";
+
+import { useAuth } from "../auth/AuthContext";
+import { buildAssetUrl } from "../api/client";
+import { getCourse } from "../api/courses";
+import {
+  enrollInCourse,
+  listMyEnrolledCourses,
+} from "../api/enrollments";
+import {
+  addVideoMaterial,
+  deleteMaterial,
+  downloadMaterial,
+  listCourseMaterials,
+  uploadDocumentMaterial,
+} from "../api/materials";
+
+import UploadDocumentDialog from "../components/UploadDocumentDialog";
+import AddVideoDialog from "../components/AddVideoDialog";
+import AnnounceDialog from "../components/AnnounceDialog";
+import MaterialList from "../components/MaterialList";
+import LiveSessionList from "../components/LiveSessionList";
+import CreateLiveSessionDialog from "../components/CreateLiveSessionDialog";
+import { postAnnouncement } from "../api/notifications";
+import {
+  createLiveSession,
+  deleteLiveSession,
+  listCourseLiveSessions,
+} from "../api/liveSessions";
+
+export default function CourseDetailPage() {
+  const { courseId } = useParams();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+
+  const [course, setCourse] = useState(null);
+  const [isEnrolled, setIsEnrolled] = useState(false);
+  const [materials, setMaterials] = useState([]);
+  const [accessDenied, setAccessDenied] = useState(false);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [enrolling, setEnrolling] = useState(false);
+  const [snack, setSnack] = useState(null);
+
+  // Live sessions
+  const [liveSessions, setLiveSessions] = useState([]);
+
+  // Dialogs
+  const [uploadDocOpen, setUploadDocOpen] = useState(false);
+  const [addVideoOpen, setAddVideoOpen] = useState(false);
+  const [announceOpen, setAnnounceOpen] = useState(false);
+  const [createSessionOpen, setCreateSessionOpen] = useState(false);
+
+  const isOwner = course && course.instructor_id === user?.id;
+  const isAdmin = user?.role === "admin";
+  const canSeeMaterials = isOwner || isAdmin || isEnrolled;
+
+  // Initial load.
+  useEffect(() => {
+    async function load() {
+      try {
+        const [c, mine] = await Promise.all([
+          getCourse(courseId),
+          listMyEnrolledCourses().catch(() => []),
+        ]);
+        setCourse(c);
+        const enrolled = mine.some((m) => m.id === c.id);
+        setIsEnrolled(enrolled);
+
+        // Try fetching materials + live sessions if we have access.
+        if (
+          c.instructor_id === user?.id ||
+          user?.role === "admin" ||
+          enrolled
+        ) {
+          try {
+            const mats = await listCourseMaterials(c.id);
+            setMaterials(mats);
+          } catch (err) {
+            if (err.response?.status === 403) setAccessDenied(true);
+          }
+          try {
+            const sessions = await listCourseLiveSessions(c.id);
+            setLiveSessions(sessions);
+          } catch {
+            // ignore — live sessions are optional
+          }
+        }
+      } catch (err) {
+        setError(err.response?.data?.detail || "Could not load course.");
+      } finally {
+        setLoading(false);
+      }
+    }
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courseId]);
+
+  async function refreshMaterials() {
+    try {
+      const mats = await listCourseMaterials(courseId);
+      setMaterials(mats);
+    } catch (err) {
+      setSnack({
+        severity: "error",
+        message: err.response?.data?.detail || "Failed to reload materials.",
+      });
+    }
+  }
+
+  async function handleEnroll() {
+    setEnrolling(true);
+    try {
+      await enrollInCourse(course.id);
+      setIsEnrolled(true);
+      // Now that we're enrolled, fetch materials.
+      try {
+        const mats = await listCourseMaterials(course.id);
+        setMaterials(mats);
+        setAccessDenied(false);
+      } catch {
+        // ignore
+      }
+      setSnack({ severity: "success", message: "Enrolled successfully." });
+    } catch (err) {
+      setSnack({
+        severity: "error",
+        message: err.response?.data?.detail || "Enrolment failed.",
+      });
+    } finally {
+      setEnrolling(false);
+    }
+  }
+
+  async function handleUploadDocument({ title, file }) {
+    await uploadDocumentMaterial(course.id, { title, file });
+    await refreshMaterials();
+    setSnack({ severity: "success", message: "Document uploaded." });
+  }
+
+  async function handleAddVideo({ title, video_url }) {
+    await addVideoMaterial(course.id, { title, video_url });
+    await refreshMaterials();
+    setSnack({ severity: "success", message: "Video link added." });
+  }
+
+  async function handleSendAnnouncement(message) {
+    const result = await postAnnouncement(course.id, message);
+    setSnack({
+      severity: "success",
+      message:
+        result.recipients > 0
+          ? `Announcement sent to ${result.recipients} student${result.recipients === 1 ? "" : "s"}.`
+          : "Announcement saved (no students enrolled yet).",
+    });
+  }
+
+  async function handleCreateLiveSession(payload) {
+    const created = await createLiveSession(course.id, payload);
+    setLiveSessions((prev) =>
+      [...prev, created].sort(
+        (a, b) => new Date(a.start_time) - new Date(b.start_time),
+      ),
+    );
+    setSnack({
+      severity: "success",
+      message: "Live session scheduled and students notified.",
+    });
+  }
+
+  async function handleDeleteLiveSession(session) {
+    if (!window.confirm(`Delete "${session.title}"? This cannot be undone.`))
+      return;
+    try {
+      await deleteLiveSession(session.id);
+      setLiveSessions((prev) => prev.filter((s) => s.id !== session.id));
+      setSnack({ severity: "success", message: "Session deleted." });
+    } catch (err) {
+      setSnack({
+        severity: "error",
+        message: err.response?.data?.detail || "Delete failed.",
+      });
+    }
+  }
+
+  async function handleDownload(material) {
+    try {
+      await downloadMaterial(
+        material.id,
+        material.original_filename || material.title || "file",
+      );
+    } catch (err) {
+      setSnack({
+        severity: "error",
+        message: err.response?.data?.detail || "Download failed.",
+      });
+    }
+  }
+
+  async function handleDeleteMaterial(material) {
+    if (!window.confirm(`Delete "${material.title}"? This cannot be undone.`)) {
+      return;
+    }
+    try {
+      await deleteMaterial(material.id);
+      setMaterials((prev) => prev.filter((m) => m.id !== material.id));
+      setSnack({ severity: "success", message: "Material deleted." });
+    } catch (err) {
+      setSnack({
+        severity: "error",
+        message: err.response?.data?.detail || "Delete failed.",
+      });
+    }
+  }
+
+  if (loading) {
+    return (
+      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
+        <CircularProgress />
+      </Box>
+    );
+  }
+
+  if (error) {
+    return (
+      <Box>
+        <Button
+          startIcon={<ArrowBackRoundedIcon />}
+          onClick={() => navigate(-1)}
+          sx={{ mb: 2 }}
+        >
+          Back
+        </Button>
+        <Alert severity="error">{error}</Alert>
+      </Box>
+    );
+  }
+
+  return (
+    <Box>
+      <Button
+        startIcon={<ArrowBackRoundedIcon />}
+        onClick={() => navigate(-1)}
+        sx={{ mb: 2 }}
+      >
+        Back
+      </Button>
+
+      {/* ---------- Course info ---------- */}
+      <Paper sx={{ overflow: "hidden" }}>
+        {course.thumbnail_url && (
+          <Box
+            component="img"
+            src={buildAssetUrl(course.thumbnail_url)}
+            alt={course.title}
+            sx={{
+              width: "100%",
+              maxHeight: 280,
+              objectFit: "cover",
+              display: "block",
+            }}
+          />
+        )}
+        <Box sx={{ p: 4 }}>
+        <Stack
+          direction="row"
+          spacing={2}
+          alignItems="flex-start"
+          sx={{ mb: 2 }}
+        >
+          <Typography variant="h4" sx={{ flexGrow: 1 }}>
+            {course.title}
+          </Typography>
+          {course.category && <Chip label={course.category} />}
+        </Stack>
+
+        <Typography
+          color="text.secondary"
+          sx={{ whiteSpace: "pre-wrap", mb: 3 }}
+        >
+          {course.description}
+        </Typography>
+
+        <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
+          {isOwner ? (
+            <>
+              <Chip label="You teach this course" color="primary" />
+              <Button
+                variant="contained"
+                color="info"
+                startIcon={<CampaignRoundedIcon />}
+                onClick={() => setAnnounceOpen(true)}
+              >
+                Announce
+              </Button>
+            </>
+          ) : isEnrolled ? (
+            <Chip
+              icon={<CheckCircleRoundedIcon />}
+              label="Enrolled"
+              color="success"
+              variant="outlined"
+            />
+          ) : (
+            <Button
+              variant="contained"
+              size="large"
+              onClick={handleEnroll}
+              disabled={enrolling}
+            >
+              {enrolling ? (
+                <CircularProgress size={22} color="inherit" />
+              ) : (
+                "Enrol in this course"
+              )}
+            </Button>
+          )}
+          <Typography variant="caption" color="text.secondary">
+            Created {new Date(course.created_at).toLocaleDateString()}
+          </Typography>
+        </Stack>
+        </Box>
+      </Paper>
+
+      {/* ---------- Live Sessions ---------- */}
+      <Paper sx={{ p: 4, mt: 3 }}>
+        <Stack
+          direction={{ xs: "column", sm: "row" }}
+          spacing={2}
+          alignItems={{ xs: "flex-start", sm: "center" }}
+          justifyContent="space-between"
+          sx={{ mb: 2 }}
+        >
+          <Stack direction="row" spacing={1} alignItems="center">
+            <VideocamRoundedIcon color="error" />
+            <Typography variant="h5">Live Sessions</Typography>
+          </Stack>
+          {isOwner && (
+            <Button
+              variant="outlined"
+              startIcon={<AddRoundedIcon />}
+              onClick={() => setCreateSessionOpen(true)}
+            >
+              Schedule session
+            </Button>
+          )}
+        </Stack>
+        <Divider sx={{ mb: 2 }} />
+
+        {canSeeMaterials && !accessDenied ? (
+          <LiveSessionList
+            sessions={liveSessions}
+            isOwner={isOwner}
+            onDelete={handleDeleteLiveSession}
+            emptyMessage={
+              isOwner
+                ? "You haven't scheduled any sessions yet."
+                : "No live sessions scheduled yet."
+            }
+          />
+        ) : (
+          <Box sx={{ py: 3, textAlign: "center" }}>
+            <Typography color="text.secondary">
+              Enrol in this course to see live sessions.
+            </Typography>
+          </Box>
+        )}
+      </Paper>
+
+      {/* ---------- Materials ---------- */}
+      <Paper sx={{ p: 4, mt: 3 }}>
+        <Stack
+          direction={{ xs: "column", sm: "row" }}
+          spacing={2}
+          alignItems={{ xs: "flex-start", sm: "center" }}
+          justifyContent="space-between"
+          sx={{ mb: 2 }}
+        >
+          <Typography variant="h5">Materials</Typography>
+          {isOwner && (
+            <Stack direction="row" spacing={1}>
+              <Button
+                variant="outlined"
+                startIcon={<UploadFileRoundedIcon />}
+                onClick={() => setUploadDocOpen(true)}
+              >
+                Upload Document
+              </Button>
+              <Button
+                variant="outlined"
+                startIcon={<VideoLibraryRoundedIcon />}
+                onClick={() => setAddVideoOpen(true)}
+              >
+                Add Video
+              </Button>
+            </Stack>
+          )}
+        </Stack>
+        <Divider sx={{ mb: 1 }} />
+
+        {canSeeMaterials && !accessDenied ? (
+          <MaterialList
+            materials={materials}
+            isOwner={isOwner}
+            onDownload={handleDownload}
+            onDelete={handleDeleteMaterial}
+          />
+        ) : (
+          <Box sx={{ py: 3, textAlign: "center" }}>
+            <Typography color="text.secondary">
+              Enrol in this course to view its materials.
+            </Typography>
+          </Box>
+        )}
+      </Paper>
+
+      {/* ---------- Dialogs ---------- */}
+      <UploadDocumentDialog
+        open={uploadDocOpen}
+        onClose={() => setUploadDocOpen(false)}
+        onUpload={handleUploadDocument}
+      />
+      <AddVideoDialog
+        open={addVideoOpen}
+        onClose={() => setAddVideoOpen(false)}
+        onAdd={handleAddVideo}
+      />
+      <AnnounceDialog
+        open={announceOpen}
+        onClose={() => setAnnounceOpen(false)}
+        courseTitle={course.title}
+        onSend={handleSendAnnouncement}
+      />
+      <CreateLiveSessionDialog
+        open={createSessionOpen}
+        onClose={() => setCreateSessionOpen(false)}
+        onCreate={handleCreateLiveSession}
+      />
+
+      {/* ---------- Snackbar ---------- */}
+      <Snackbar
+        open={Boolean(snack)}
+        autoHideDuration={3500}
+        onClose={() => setSnack(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        {snack ? (
+          <Alert severity={snack.severity} onClose={() => setSnack(null)}>
+            {snack.message}
+          </Alert>
+        ) : undefined}
+      </Snackbar>
+    </Box>
+  );
+}
