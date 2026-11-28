@@ -43,6 +43,7 @@ import {
   listCategories,
   renameCategory,
 } from "../api/categories";
+import { PageSkeleton } from "../components/ui";
 
 export default function AdminCategoriesPage() {
   const [categories, setCategories] = useState([]);
@@ -161,9 +162,7 @@ export default function AdminCategoriesPage() {
 
   if (loading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
-        <CircularProgress />
-      </Box>
+      <PageSkeleton variant="list" />
     );
   }
 
@@ -171,10 +170,8 @@ export default function AdminCategoriesPage() {
     <Box>
       <Stack
         direction={{ xs: "column", sm: "row" }}
-        alignItems={{ xs: "flex-start", sm: "center" }}
-        justifyContent="space-between"
         spacing={1}
-        sx={{ mb: 1 }}
+        sx={{ alignItems: { xs: "flex-start", sm: "center" }, justifyContent: "space-between", mb: 1 }}
       >
         <Typography variant="h4">Course categories</Typography>
         <Button
@@ -185,7 +182,7 @@ export default function AdminCategoriesPage() {
           New category
         </Button>
       </Stack>
-      <Typography color="text.secondary" sx={{ mb: 3 }}>
+      <Typography sx={{ color: "text.secondary", mb: 3 }}>
         Manage the catalog of categories instructors choose from. Renaming a
         category updates all affected courses automatically.
       </Typography>
@@ -197,14 +194,14 @@ export default function AdminCategoriesPage() {
       )}
 
       {categories.length === 0 ? (
-        <Paper sx={{ p: 6, textAlign: "center" }} variant="outlined">
+        <Paper sx={{ p: { xs: 4, sm: 6 }, textAlign: "center" }} variant="outlined">
           <CategoryRoundedIcon
             sx={{ fontSize: 56, color: "text.disabled" }}
           />
           <Typography variant="body1" sx={{ mt: 1 }}>
             No categories yet.
           </Typography>
-          <Typography variant="body2" color="text.secondary">
+          <Typography sx={{ color: "text.secondary" }} variant="body2">
             Click "New category" to create one.
           </Typography>
         </Paper>
@@ -225,15 +222,15 @@ export default function AdminCategoriesPage() {
                 {categories.map((c) => (
                   <TableRow key={c.id} hover>
                     <TableCell>
-                      <Stack direction="row" spacing={1.5} alignItems="center">
+                      <Stack sx={{ alignItems: "center" }} direction="row" spacing={1.5}>
                         <CategoryRoundedIcon color="primary" fontSize="small" />
-                        <Typography variant="body2" fontWeight={500}>
+                        <Typography sx={{ fontWeight: 500 }} variant="body2">
                           {c.name}
                         </Typography>
                       </Stack>
                     </TableCell>
                     <TableCell>
-                      <Typography variant="caption" color="text.secondary">
+                      <Typography sx={{ color: "text.secondary" }} variant="caption">
                         {new Date(c.created_at).toLocaleDateString()}
                       </Typography>
                     </TableCell>
@@ -277,7 +274,7 @@ export default function AdminCategoriesPage() {
               onChange={(e) => setNewName(e.target.value)}
               autoFocus
               fullWidth
-              inputProps={{ maxLength: 60 }}
+              slotProps={{ htmlInput: { maxLength: 60 } }}
               placeholder="e.g. Chemistry"
               onKeyDown={(e) => e.key === "Enter" && handleCreate()}
             />
@@ -312,7 +309,7 @@ export default function AdminCategoriesPage() {
         <DialogContent dividers>
           <Stack spacing={2.5} sx={{ pt: 1 }}>
             {editError && <Alert severity="error">{editError}</Alert>}
-            <Typography variant="body2" color="text.secondary">
+            <Typography sx={{ color: "text.secondary" }} variant="body2">
               Current name: <strong>{editTarget?.name}</strong>
             </Typography>
             <TextField
@@ -321,7 +318,7 @@ export default function AdminCategoriesPage() {
               onChange={(e) => setEditName(e.target.value)}
               autoFocus
               fullWidth
-              inputProps={{ maxLength: 60 }}
+              slotProps={{ htmlInput: { maxLength: 60 } }}
               onKeyDown={(e) => e.key === "Enter" && handleSaveEdit()}
             />
           </Stack>

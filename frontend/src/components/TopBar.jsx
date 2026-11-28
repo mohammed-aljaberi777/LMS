@@ -1,85 +1,112 @@
 /**
- * TopBar — sticky app bar with logo, notification badge, and user menu.
+ * TopBar — sticky translucent bar above the content column.
  *
- * The notification badge shows the count of unread notifications fetched
- * on mount. We'll wire live updates in a later step.
+ *  - Mobile: menu button + brand.
+ *  - Desktop: the current section name (the sidebar already shows the brand).
+ *  - Right side: theme toggle, notification bell with unread badge, user menu.
+ *
+ * The unread count is fetched on mount and refreshed on navigation, so the
+ * badge clears after the user reads notifications.
  */
 
 import { useEffect, useState } from "react";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import {
   AppBar,
   Avatar,
   Badge,
   Box,
+  ButtonBase,
   Divider,
   IconButton,
+  ListItemIcon,
   Menu,
   MenuItem,
-  Toolbar,
+  Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
-import NotificationsRoundedIcon from "@mui/icons-material/NotificationsRounded";
+import { alpha } from "@mui/material/styles";
+import NotificationsNoneRoundedIcon from "@mui/icons-material/NotificationsNoneRounded";
 import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
-import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
-import SchoolRoundedIcon from "@mui/icons-material/SchoolRounded";
-import DarkModeRoundedIcon from "@mui/icons-material/DarkModeRounded";
-import LightModeRoundedIcon from "@mui/icons-material/LightModeRounded";
+import PersonOutlineRoundedIcon from "@mui/icons-material/PersonOutlineRounded";
+import DarkModeOutlinedIcon from "@mui/icons-material/DarkModeOutlined";
+import LightModeOutlinedIcon from "@mui/icons-material/LightModeOutlined";
 import MenuRoundedIcon from "@mui/icons-material/MenuRounded";
 
 import { useAuth } from "../auth/AuthContext";
 import { useThemeMode } from "../theme/ThemeModeContext";
 import { api } from "../api/client";
+import { NAV_ITEMS, SIDEBAR_WIDTH } from "../config/navigation";
+import { initials } from "../utils/time";
+import { BrandMark } from "./ui";
 
-function initialsFromName(name = "") {
-  return name
-    .split(" ")
-    .filter(Boolean)
-    .map((s) => s[0].toUpperCase())
-    .slice(0, 2)
-    .join("");
+export const TOPBAR_HEIGHT = 64;
+
+function sectionLabel(pathname) {
+  if (pathname.startsWith("/profile")) return "Profile";
+  if (pathname.startsWith("/quizzes")) return "Quizzes";
+  if (pathname.startsWith("/forum")) return "Discussion";
+  if (/^\/courses\/[^/]+\/forum/.test(pathname)) return "Discussion";
+  const match = NAV_ITEMS.find((i) => pathname.startsWith(i.to));
+  return match?.label || "";
 }
+
+const iconButtonSx = {
+  width: 38,
+  height: 38,
+  color: "text.secondary",
+  "&:hover": { color: "text.primary", bgcolor: "action.hover" },
+};
 
 export default function TopBar({ onMenuClick }) {
   const { user, logout } = useAuth();
   const { mode, toggleMode } = useThemeMode();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [unreadCount, setUnreadCount] = useState(0);
   const [anchorEl, setAnchorEl] = useState(null);
 
-  // Fetch unread notification count on mount.
   useEffect(() => {
+    let cancelled = false;
     api
       .get("/notifications")
       .then((res) => {
-        const unread = (res.data || []).filter((n) => !n.is_read).length;
-        setUnreadCount(unread);
+        if (cancelled) return;
+        setUnreadCount((res.data || []).filter((n) => !n.is_read).length);
       })
       .catch(() => {
-        // Silently ignore — badge just stays at 0.
+        // Silently ignore — badge just keeps its last value.
       });
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [location.pathname]);
+
+  const label = sectionLabel(location.pathname);
+  const themeLabel = mode === "dark" ? "Switch to light mode" : "Switch to dark mode";
 
   return (
     <AppBar
       position="fixed"
-      color="inherit"
-      elevation={0}
       sx={{
-        zIndex: (theme) => theme.zIndex.drawer + 1,
+        left: { xs: 0, md: SIDEBAR_WIDTH },
+        width: { xs: "100%", md: `calc(100% - ${SIDEBAR_WIDTH}px)` },
+        height: TOPBAR_HEIGHT,
+        justifyContent: "center",
+        bgcolor: (t) => alpha(t.palette.background.default, 0.82),
+        backdropFilter: "saturate(1.4) blur(12px)",
         borderBottom: 1,
         borderColor: "divider",
-        bgcolor: "background.paper",
+        zIndex: (t) => t.zIndex.drawer - 1,
       }}
     >
-      <Toolbar>
+      <Stack direction="row" sx={{ alignItems: "center", px: { xs: 1.5, sm: 3, lg: 5 }, gap: 0.5 }}>
         <IconButton
-          color="inherit"
-          edge="start"
           onClick={onMenuClick}
-          sx={{ mr: 1, display: { md: "none" } }}
           aria-label="Open menu"
+          sx={{ ...iconButtonSx, display: { md: "none" }, mr: 0.5 }}
         >
           <MenuRoundedIcon />
         </IconButton>
@@ -87,48 +114,69 @@ export default function TopBar({ onMenuClick }) {
         <Box
           component={RouterLink}
           to="/home"
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            gap: 1,
-            textDecoration: "none",
-            color: "inherit",
-            mr: 2,
-          }}
+          aria-label="Online LMS home"
+          sx={{ display: { xs: "flex", md: "none" }, mr: 1.25 }}
         >
-          <SchoolRoundedIcon sx={{ color: "primary.main", fontSize: 30 }} />
-          <Typography variant="h6" sx={{ fontWeight: 700 }}>
-            Online LMS
-          </Typography>
+          <BrandMark size={28} />
         </Box>
 
-        {/* Push remaining items to the right */}
+        <Typography
+          variant="subtitle2"
+          noWrap
+          sx={{ color: "text.secondary", fontWeight: 500, fontSize: "0.875rem" }}
+        >
+          {label}
+        </Typography>
+
         <Box sx={{ flexGrow: 1 }} />
 
-        <IconButton
-          color="inherit"
-          onClick={toggleMode}
-          aria-label={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-          title={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-        >
-          {mode === "dark" ? <LightModeRoundedIcon /> : <DarkModeRoundedIcon />}
-        </IconButton>
+        <Tooltip title={themeLabel}>
+          <IconButton onClick={toggleMode} aria-label={themeLabel} sx={iconButtonSx}>
+            {mode === "dark" ? (
+              <LightModeOutlinedIcon sx={{ fontSize: 20 }} />
+            ) : (
+              <DarkModeOutlinedIcon sx={{ fontSize: 20 }} />
+            )}
+          </IconButton>
+        </Tooltip>
 
-        <IconButton
-          color="inherit"
-          onClick={() => navigate("/notifications")}
-          aria-label={`${unreadCount} unread notifications`}
-        >
-          <Badge badgeContent={unreadCount} color="error">
-            <NotificationsRoundedIcon />
-          </Badge>
-        </IconButton>
+        <Tooltip title="Notifications">
+          <IconButton
+            onClick={() => navigate("/notifications")}
+            aria-label={`${unreadCount} unread notifications`}
+            sx={iconButtonSx}
+          >
+            <Badge badgeContent={unreadCount} color="error" overlap="circular">
+              <NotificationsNoneRoundedIcon sx={{ fontSize: 21 }} />
+            </Badge>
+          </IconButton>
+        </Tooltip>
 
-        <IconButton onClick={(e) => setAnchorEl(e.currentTarget)} sx={{ ml: 1 }}>
-          <Avatar sx={{ bgcolor: "primary.main", width: 36, height: 36 }}>
-            {initialsFromName(user?.name)}
+        <ButtonBase
+          onClick={(e) => setAnchorEl(e.currentTarget)}
+          aria-label="Account menu"
+          aria-haspopup="menu"
+          sx={{
+            ml: 1,
+            borderRadius: "50%",
+            transition: "box-shadow .15s",
+            "&:hover, &.Mui-focusVisible": {
+              boxShadow: (t) => `0 0 0 3px ${alpha(t.palette.primary.main, 0.22)}`,
+            },
+          }}
+        >
+          <Avatar
+            sx={{
+              width: 34,
+              height: 34,
+              fontSize: "0.75rem",
+              bgcolor: "primary.main",
+              color: "primary.contrastText",
+            }}
+          >
+            {initials(user?.name)}
           </Avatar>
-        </IconButton>
+        </ButtonBase>
 
         <Menu
           anchorEl={anchorEl}
@@ -136,29 +184,32 @@ export default function TopBar({ onMenuClick }) {
           onClose={() => setAnchorEl(null)}
           anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
           transformOrigin={{ vertical: "top", horizontal: "right" }}
+          slotProps={{ paper: { sx: { minWidth: 240 } } }}
         >
-          <Box sx={{ px: 2, py: 1, minWidth: 200 }}>
-            <Typography variant="subtitle2">{user?.name}</Typography>
-            <Typography variant="caption" color="text.secondary">
+          <Box sx={{ px: 1.25, pt: 1, pb: 1.25 }}>
+            <Typography variant="subtitle2" noWrap>
+              {user?.name}
+            </Typography>
+            <Typography variant="caption" noWrap sx={{ color: "text.secondary", display: "block" }}>
               {user?.email}
             </Typography>
             <Typography
-              variant="caption"
-              display="block"
-              color="primary.main"
-              sx={{ textTransform: "capitalize", fontWeight: 600, mt: 0.5 }}
+              variant="overline"
+              sx={{ display: "inline-block", mt: 0.75, color: "primary.main", lineHeight: 1.4 }}
             >
               {user?.role}
             </Typography>
           </Box>
-          <Divider />
+          <Divider sx={{ my: "4px !important", mx: -0.75 }} />
           <MenuItem
             onClick={() => {
               setAnchorEl(null);
               navigate("/profile");
             }}
           >
-            <PersonRoundedIcon fontSize="small" sx={{ mr: 1 }} />
+            <ListItemIcon sx={{ minWidth: "30px !important" }}>
+              <PersonOutlineRoundedIcon fontSize="small" />
+            </ListItemIcon>
             Profile
           </MenuItem>
           <MenuItem
@@ -167,11 +218,13 @@ export default function TopBar({ onMenuClick }) {
               logout();
             }}
           >
-            <LogoutRoundedIcon fontSize="small" sx={{ mr: 1 }} />
+            <ListItemIcon sx={{ minWidth: "30px !important" }}>
+              <LogoutRoundedIcon fontSize="small" />
+            </ListItemIcon>
             Logout
           </MenuItem>
         </Menu>
-      </Toolbar>
+      </Stack>
     </AppBar>
   );
 }

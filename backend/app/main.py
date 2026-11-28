@@ -19,10 +19,14 @@ from app.routers import auth as auth_router
 from app.routers import categories as categories_router
 from app.routers import courses as courses_router
 from app.routers import enrollments as enrollments_router
+from app.routers import forum as forum_router
+from app.routers import grading_settings as grading_settings_router
+from app.routers import gradebooks as gradebooks_router
 from app.routers import live_sessions as live_sessions_router
 from app.routers import materials as materials_router
 from app.routers import me as me_router
 from app.routers import notifications as notifications_router
+from app.routers import quizzes as quizzes_router
 from app.routers import submissions as submissions_router
 from app.routers import users as users_router
 
@@ -57,6 +61,10 @@ app.include_router(assignments_router.router)
 app.include_router(submissions_router.router)
 app.include_router(live_sessions_router.router)
 app.include_router(categories_router.router)
+app.include_router(quizzes_router.router)
+app.include_router(forum_router.router)
+app.include_router(grading_settings_router.router)
+app.include_router(gradebooks_router.router)
 app.include_router(me_router.router)
 
 # Static mount for course thumbnails (no auth needed; thumbnails are public).

@@ -18,6 +18,8 @@ import AssignmentRoundedIcon from "@mui/icons-material/AssignmentRounded";
 import NotificationsRoundedIcon from "@mui/icons-material/NotificationsRounded";
 import PeopleRoundedIcon from "@mui/icons-material/PeopleRounded";
 import CategoryRoundedIcon from "@mui/icons-material/CategoryRounded";
+import GradingRoundedIcon from "@mui/icons-material/GradingRounded";
+import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
 
 export const NAV_ITEMS = [
   {
@@ -51,6 +53,12 @@ export const NAV_ITEMS = [
     roles: ["student", "instructor", "admin"],
   },
   {
+    label: "Grades",
+    to: "/grades",
+    Icon: GradingRoundedIcon,
+    roles: ["student", "instructor"],
+  },
+  {
     label: "Notifications",
     to: "/notifications",
     Icon: NotificationsRoundedIcon,
@@ -71,6 +79,20 @@ export const NAV_ITEMS = [
     roles: ["admin"],
     section: "Admin",
   },
+  {
+    label: "Grading Scale",
+    to: "/admin/grading-scale",
+    Icon: GradingRoundedIcon,
+    roles: ["admin"],
+    section: "Admin",
+  },
+  {
+    label: "Grade Corrections",
+    to: "/admin/grade-corrections",
+    Icon: FactCheckRoundedIcon,
+    roles: ["admin"],
+    section: "Admin",
+  },
 ];
 
-export const SIDEBAR_WIDTH = 248;
+export const SIDEBAR_WIDTH = 256;

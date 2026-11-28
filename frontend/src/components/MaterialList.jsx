@@ -34,7 +34,7 @@ export default function MaterialList({
   if (!materials || materials.length === 0) {
     return (
       <Box sx={{ py: 3, textAlign: "center" }}>
-        <Typography color="text.secondary">
+        <Typography sx={{ color: "text.secondary" }}>
           No materials uploaded yet.
         </Typography>
       </Box>
@@ -100,14 +100,14 @@ export default function MaterialList({
                   ? m.original_filename || "Document"
                   : m.video_url
               }
-              secondaryTypographyProps={{
+              slotProps={{ secondary: {
                 sx: {
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
                   maxWidth: "60vw",
                 },
-              }}
+              } }}
             />
           </ListItem>
         );

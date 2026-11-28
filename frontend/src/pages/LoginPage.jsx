@@ -10,13 +10,16 @@ import {
   Box,
   Button,
   CircularProgress,
+  IconButton,
+  InputAdornment,
   Link,
-  Paper,
   Stack,
   TextField,
-  Typography,
 } from "@mui/material";
-import SchoolRoundedIcon from "@mui/icons-material/SchoolRounded";
+import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined";
+import VisibilityOffOutlinedIcon from "@mui/icons-material/VisibilityOffOutlined";
+
+import AuthLayout from "../components/AuthLayout";
 
 import { useAuth } from "../auth/AuthContext";
 
@@ -27,6 +30,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -47,33 +51,21 @@ export default function LoginPage() {
   }
 
   return (
-    <Box
-      sx={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        bgcolor: "background.default",
-        px: 2,
-      }}
+    <AuthLayout
+      title="Welcome back"
+      subtitle="Log in to pick up where you left off."
+      footer={
+        <>
+          Don't have an account?{" "}
+          <Link component={RouterLink} to="/register">
+            Create one
+          </Link>
+        </>
+      }
     >
-      <Paper
-        component="form"
-        onSubmit={handleSubmit}
-        sx={{ p: 5, maxWidth: 420, width: "100%" }}
-      >
-        <Box sx={{ textAlign: "center", mb: 3 }}>
-          <SchoolRoundedIcon sx={{ fontSize: 48, color: "primary.main" }} />
-          <Typography variant="h4" sx={{ mt: 1 }}>
-            Welcome back
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Log in to your LMS account
-          </Typography>
-        </Box>
-
+      <Box component="form" onSubmit={handleSubmit}>
         {error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
+          <Alert severity="error" sx={{ mb: 2.5 }}>
             {error}
           </Alert>
         )}
@@ -91,35 +83,38 @@ export default function LoginPage() {
           />
           <TextField
             label="Password"
-            type="password"
+            type={showPassword ? "text" : "password"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
             fullWidth
             autoComplete="current-password"
+            slotProps={{
+              input: {
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <IconButton
+                      size="small"
+                      edge="end"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                    >
+                      {showPassword ? (
+                        <VisibilityOffOutlinedIcon fontSize="small" />
+                      ) : (
+                        <VisibilityOutlinedIcon fontSize="small" />
+                      )}
+                    </IconButton>
+                  </InputAdornment>
+                ),
+              },
+            }}
           />
-          <Button
-            type="submit"
-            variant="contained"
-            size="large"
-            disabled={submitting}
-          >
-            {submitting ? <CircularProgress size={24} color="inherit" /> : "Login"}
+          <Button type="submit" variant="contained" size="large" disabled={submitting} fullWidth>
+            {submitting ? <CircularProgress size={22} color="inherit" /> : "Log in"}
           </Button>
         </Stack>
-
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          align="center"
-          sx={{ mt: 3 }}
-        >
-          Don't have an account?{" "}
-          <Link component={RouterLink} to="/register">
-            Register
-          </Link>
-        </Typography>
-      </Paper>
-    </Box>
+      </Box>
+    </AuthLayout>
   );
 }

@@ -1,4 +1,5 @@
-/* Minimal global resets. MUI's CssBaseline handles most normalization for us. */
+/* Global styles are owned by the MUI theme (see src/theme.js → MuiCssBaseline).
+   Only the bare minimum lives here so the page doesn't flash before React mounts. */
 
 html,
 body,
@@ -8,7 +9,4 @@ body,
 
 body {
   margin: 0;
-  font-family: "Inter", system-ui, "Roboto", "Helvetica", "Arial", sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }

@@ -33,6 +33,7 @@ import EditRoundedIcon from "@mui/icons-material/EditRounded";
 
 import { useAuth } from "../auth/AuthContext";
 import { listUsers, updateUserRole } from "../api/users";
+import { PageSkeleton } from "../components/ui";
 
 function initialsFromName(name = "") {
   return name
@@ -107,9 +108,7 @@ export default function AdminUsersPage() {
 
   if (loading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
-        <CircularProgress />
-      </Box>
+      <PageSkeleton variant="list" />
     );
   }
 
@@ -118,7 +117,7 @@ export default function AdminUsersPage() {
       <Typography variant="h4" gutterBottom>
         User Management
       </Typography>
-      <Typography color="text.secondary" sx={{ mb: 3 }}>
+      <Typography sx={{ color: "text.secondary", mb: 3 }}>
         View all registered users and promote students to instructors (or back).
         Admin accounts cannot be edited here.
       </Typography>
@@ -156,7 +155,7 @@ export default function AdminUsersPage() {
                     }}
                   >
                     <TableCell>
-                      <Stack direction="row" spacing={1.5} alignItems="center">
+                      <Stack sx={{ alignItems: "center" }} direction="row" spacing={1.5}>
                         <Avatar
                           sx={{
                             bgcolor: avatarColor(u.role),
@@ -168,14 +167,13 @@ export default function AdminUsersPage() {
                           {initialsFromName(u.name)}
                         </Avatar>
                         <Box>
-                          <Typography variant="body2" fontWeight={500}>
+                          <Typography sx={{ fontWeight: 500 }} variant="body2">
                             {u.name}
                             {isSelf && (
                               <Typography
                                 component="span"
                                 variant="caption"
-                                color="text.secondary"
-                                sx={{ ml: 1 }}
+                                sx={{ color: "text.secondary", ml: 1 }}
                               >
                                 (you)
                               </Typography>
@@ -185,7 +183,7 @@ export default function AdminUsersPage() {
                       </Stack>
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2" color="text.secondary">
+                      <Typography sx={{ color: "text.secondary" }} variant="body2">
                         {u.email}
                       </Typography>
                     </TableCell>
@@ -198,7 +196,7 @@ export default function AdminUsersPage() {
                       />
                     </TableCell>
                     <TableCell>
-                      <Typography variant="caption" color="text.secondary">
+                      <Typography sx={{ color: "text.secondary" }} variant="caption">
                         {new Date(u.created_at).toLocaleDateString()}
                       </Typography>
                     </TableCell>
@@ -233,7 +231,7 @@ export default function AdminUsersPage() {
         <DialogContent dividers>
           {editTarget && (
             <Stack spacing={2.5} sx={{ pt: 1 }}>
-              <Stack direction="row" spacing={2} alignItems="center">
+              <Stack sx={{ alignItems: "center" }} direction="row" spacing={2}>
                 <Avatar
                   sx={{
                     bgcolor: avatarColor(editTarget.role),
@@ -244,10 +242,10 @@ export default function AdminUsersPage() {
                   {initialsFromName(editTarget.name)}
                 </Avatar>
                 <Box>
-                  <Typography variant="body1" fontWeight={600}>
+                  <Typography sx={{ fontWeight: 600 }} variant="body1">
                     {editTarget.name}
                   </Typography>
-                  <Typography variant="body2" color="text.secondary">
+                  <Typography sx={{ color: "text.secondary" }} variant="body2">
                     {editTarget.email}
                   </Typography>
                 </Box>
@@ -262,7 +260,7 @@ export default function AdminUsersPage() {
                 <MenuItem value="student">Student</MenuItem>
                 <MenuItem value="instructor">Instructor</MenuItem>
               </TextField>
-              <Typography variant="caption" color="text.secondary">
+              <Typography sx={{ color: "text.secondary" }} variant="caption">
                 Admins can only switch between Student and Instructor. The
                 "admin" role is reserved and assigned via seed script.
               </Typography>

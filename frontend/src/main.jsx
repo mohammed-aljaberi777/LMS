@@ -14,6 +14,8 @@ import { BrowserRouter } from "react-router-dom";
 
 import App from "./App.jsx";
 import { ThemeModeProvider } from "./theme/ThemeModeContext.jsx";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/fraunces";
 import "./index.css";
 
 createRoot(document.getElementById("root")).render(

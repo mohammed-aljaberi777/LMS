@@ -21,7 +21,8 @@ export async function getAssignment(assignmentId) {
 
 /**
  * Create an assignment (multipart, optional file).
- * payload: { courseId, title, dueDate (ISO string), instructions?, file? }
+ * payload: { courseId, title, dueDate (ISO string), instructions?, file?,
+ *            maxPoints?, allowResubmission? }
  */
 export async function createAssignment({
   courseId,
@@ -29,10 +30,14 @@ export async function createAssignment({
   dueDate,
   instructions,
   file,
+  maxPoints = 100,
+  allowResubmission = true,
 }) {
   const formData = new FormData();
   formData.append("title", title);
   formData.append("due_date", dueDate);
+  formData.append("max_points", String(maxPoints));
+  formData.append("allow_resubmission", allowResubmission ? "true" : "false");
   if (instructions) formData.append("instructions", instructions);
   if (file) formData.append("file", file);
   const { data } = await api.post(

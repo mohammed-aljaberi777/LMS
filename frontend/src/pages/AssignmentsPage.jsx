@@ -11,24 +11,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  CircularProgress,
-  Divider,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  Paper,
-  Snackbar,
-  Stack,
-  Typography,
-} from "@mui/material";
-import AssignmentRoundedIcon from "@mui/icons-material/AssignmentRounded";
+import { Alert, Box, Button, ButtonBase, Chip, Paper, Snackbar, Typography } from "@mui/material";
+import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import EventBusyRoundedIcon from "@mui/icons-material/EventBusyRounded";
 
@@ -39,6 +23,8 @@ import {
 } from "../api/assignments";
 import { listCourses } from "../api/courses";
 import CreateAssignmentDialog from "../components/CreateAssignmentDialog";
+import { FONT_DISPLAY } from "../theme";
+import { EmptyState, PageHeader, PageSkeleton } from "../components/ui";
 
 function daysUntil(dueDate) {
   const diff = new Date(dueDate).getTime() - Date.now();
@@ -106,39 +92,33 @@ export default function AssignmentsPage() {
 
   if (loading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
-        <CircularProgress />
-      </Box>
+      <PageSkeleton variant="list" />
     );
   }
 
   return (
     <Box>
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        alignItems={{ xs: "flex-start", sm: "center" }}
-        justifyContent="space-between"
-        spacing={1}
-        sx={{ mb: 1 }}
-      >
-        <Typography variant="h4">Assignments</Typography>
-        {isInstructor && (
-          <Button
-            variant="contained"
-            startIcon={<AddRoundedIcon />}
-            onClick={() => setDialogOpen(true)}
-          >
-            New assignment
-          </Button>
-        )}
-      </Stack>
-      <Typography color="text.secondary" sx={{ mb: 3 }}>
-        {user?.role === "student"
-          ? "Assignments from courses you're enrolled in."
-          : user?.role === "instructor"
-            ? "Assignments across your courses."
-            : "All assignments in the system."}
-      </Typography>
+      <PageHeader
+        title="Assignments"
+        description={
+          user?.role === "student"
+            ? "Assignments from courses you're enrolled in."
+            : user?.role === "instructor"
+              ? "Assignments across your courses."
+              : "All assignments in the system."
+        }
+        actions={
+          isInstructor && (
+            <Button
+              variant="contained"
+              startIcon={<AddRoundedIcon />}
+              onClick={() => setDialogOpen(true)}
+            >
+              New assignment
+            </Button>
+          )
+        }
+      />
 
       {error && (
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -147,60 +127,97 @@ export default function AssignmentsPage() {
       )}
 
       {sortedAssignments.length === 0 ? (
-        <Paper sx={{ p: 6, textAlign: "center" }} variant="outlined">
-          <EventBusyRoundedIcon
-            sx={{ fontSize: 56, color: "text.disabled" }}
+        <Paper>
+          <EmptyState
+            icon={EventBusyRoundedIcon}
+            title="No assignments yet"
+            description={
+              user?.role === "student"
+                ? "Enrol in a course to receive assignments."
+                : "Click “New assignment” to create one."
+            }
           />
-          <Typography variant="body1" sx={{ mt: 1 }}>
-            No assignments yet.
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {user?.role === "student"
-              ? "Enrol in a course to receive assignments."
-              : "Click 'New assignment' to create one."}
-          </Typography>
         </Paper>
       ) : (
-        <Paper variant="outlined">
-          <List disablePadding>
-            {sortedAssignments.map((a, idx) => {
-              const due = daysUntil(a.due_date);
-              return (
-                <Box key={a.id}>
-                  <ListItem disablePadding>
-                    <ListItemButton
-                      onClick={() => navigate(`/assignments/${a.id}`)}
-                      sx={{ py: 2 }}
-                    >
-                      <ListItemIcon>
-                        <AssignmentRoundedIcon color="warning" />
-                      </ListItemIcon>
-                      <ListItemText
-                        primary={a.title}
-                        secondary={
-                          <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
-                            <Typography
-                              component="span"
-                              variant="caption"
-                              color="text.secondary"
-                            >
-                              Due {new Date(a.due_date).toLocaleString()}
-                            </Typography>
-                          </Stack>
-                        }
-                      />
-                      <Chip
-                        label={due.text}
-                        size="small"
-                        color={due.color === "default" ? undefined : due.color}
-                      />
-                    </ListItemButton>
-                  </ListItem>
-                  {idx < sortedAssignments.length - 1 && <Divider />}
+        <Paper sx={{ overflow: "hidden" }}>
+          {sortedAssignments.map((a) => {
+            const due = daysUntil(a.due_date);
+            const d = new Date(a.due_date);
+            return (
+              <ButtonBase
+                key={a.id}
+                onClick={() => navigate(`/assignments/${a.id}`)}
+                sx={{
+                  width: "100%",
+                  justifyContent: "flex-start",
+                  textAlign: "left",
+                  gap: 2,
+                  px: { xs: 2, sm: 3 },
+                  py: 2,
+                  fontFamily: "inherit",
+                  borderTop: 1,
+                  borderColor: "divider",
+                  transition: "background-color .12s",
+                  "&:first-of-type": { borderTop: 0 },
+                  "&:hover, &.Mui-focusVisible": { bgcolor: "action.hover" },
+                  "&:hover .row-arrow": { opacity: 1, transform: "none" },
+                }}
+              >
+                <Box
+                  sx={{
+                    width: 46,
+                    py: 0.5,
+                    flexShrink: 0,
+                    textAlign: "center",
+                    borderRadius: 2,
+                    border: 1,
+                    borderColor: "divider",
+                    bgcolor: "background.default",
+                  }}
+                >
+                  <Typography
+                    sx={{
+                      fontSize: 10,
+                      fontWeight: 600,
+                      letterSpacing: "0.06em",
+                      textTransform: "uppercase",
+                      color: due.color === "error" ? "error.main" : "text.secondary",
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    {d.toLocaleDateString([], { month: "short" })}
+                  </Typography>
+                  <Typography sx={{ fontFamily: FONT_DISPLAY, fontSize: 20, lineHeight: 1.1 }}>
+                    {d.getDate()}
+                  </Typography>
                 </Box>
-              );
-            })}
-          </List>
+                <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                  <Typography variant="subtitle1" noWrap sx={{ fontWeight: 600 }}>
+                    {a.title}
+                  </Typography>
+                  <Typography variant="caption" noWrap sx={{ color: "text.secondary", display: "block" }}>
+                    Due {d.toLocaleString()}
+                  </Typography>
+                </Box>
+                <Chip
+                  label={due.text}
+                  size="small"
+                  color={due.color === "default" ? undefined : due.color}
+                />
+                <ChevronRightRoundedIcon
+                  className="row-arrow"
+                  sx={{
+                    display: { xs: "none", sm: "block" },
+                    fontSize: 18,
+                    color: "text.disabled",
+                    opacity: 0,
+                    transform: "translateX(-4px)",
+                    transition: "opacity .15s, transform .15s",
+                  }}
+                />
+              </ButtonBase>
+            );
+          })}
         </Paper>
       )}
 

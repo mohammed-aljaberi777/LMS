@@ -38,6 +38,7 @@ def _notification_to_response(n: dict[str, Any]) -> NotificationResponse:
         type=n["type"],
         message=n["message"],
         course_id=str(n["course_id"]) if n.get("course_id") else None,
+        link=n.get("link"),
         is_read=n["is_read"],
         created_at=n["created_at"],
     )

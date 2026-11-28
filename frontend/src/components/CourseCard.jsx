@@ -9,25 +9,25 @@ import { useState } from "react";
 import {
   Box,
   Button,
-  Card,
-  CardActions,
-  CardContent,
-  CardMedia,
+  ButtonBase,
   Chip,
   CircularProgress,
   IconButton,
   Menu,
   MenuItem,
+  Paper,
   Stack,
   Typography,
 } from "@mui/material";
-import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
-import SchoolRoundedIcon from "@mui/icons-material/SchoolRounded";
-import MoreVertRoundedIcon from "@mui/icons-material/MoreVertRounded";
+import { alpha } from "@mui/material/styles";
+import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
+import MoreHorizRoundedIcon from "@mui/icons-material/MoreHorizRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
+import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 import { useNavigate } from "react-router-dom";
 
 import { buildAssetUrl } from "../api/client";
+import { CourseCover } from "./ui";
 
 export default function CourseCard({
   course,
@@ -59,41 +59,83 @@ export default function CourseCard({
     }
   }
 
+  const open = () => navigate(`/courses/${course.id}`);
+
   return (
-    <Card
+    <Paper
       sx={{
         height: "100%",
         display: "flex",
         flexDirection: "column",
-        transition: "transform .15s, box-shadow .15s",
-        "&:hover": { transform: "translateY(-2px)", boxShadow: 4 },
         position: "relative",
+        overflow: "hidden",
+        transition: "transform .2s cubic-bezier(0.2,0,0,1), box-shadow .2s, border-color .2s",
+        "&:hover": {
+          transform: "translateY(-3px)",
+          borderColor: (t) => alpha(t.palette.text.primary, 0.18),
+          boxShadow: "0 14px 30px -12px rgba(30, 40, 34, 0.22)",
+        },
+        "&:hover .course-cover": { transform: "scale(1.03)" },
+        "&:focus-within": { borderColor: "primary.main" },
       }}
-      variant="outlined"
     >
-      {/* Thumbnail / placeholder */}
-      {thumbnailUrl ? (
-        <CardMedia
-          component="img"
-          image={thumbnailUrl}
-          alt={course.title}
-          sx={{ height: 160, objectFit: "cover" }}
-        />
-      ) : (
-        <Box
-          sx={{
-            height: 160,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            bgcolor: (t) =>
-              t.palette.mode === "dark" ? "primary.dark" : "primary.light",
-            color: "primary.contrastText",
-          }}
-        >
-          <SchoolRoundedIcon sx={{ fontSize: 64, opacity: 0.6 }} />
+      {/* Cover + title are one large click target */}
+      <ButtonBase
+        onClick={open}
+        aria-label={`Open ${course.title}`}
+        sx={{
+          display: "block",
+          textAlign: "left",
+          width: "100%",
+          flexGrow: 1,
+          fontFamily: "inherit",
+          alignItems: "stretch",
+        }}
+      >
+        <Box sx={{ overflow: "hidden", borderBottom: 1, borderColor: "divider" }}>
+          <CourseCover
+            className="course-cover"
+            title={course.title}
+            src={thumbnailUrl}
+            sx={{ transition: "transform .5s cubic-bezier(0.2,0,0,1)" }}
+          />
         </Box>
-      )}
+
+        <Box sx={{ p: 2.5, pb: 1.5 }}>
+          <Typography
+            variant="overline"
+            sx={{ display: "block", color: "text.secondary", mb: 0.5, minHeight: 18 }}
+            noWrap
+          >
+            {course.category || "Course"}
+          </Typography>
+          <Typography
+            variant="h6"
+            component="h3"
+            sx={{
+              lineHeight: 1.3,
+              display: "-webkit-box",
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: "vertical",
+              overflow: "hidden",
+            }}
+          >
+            {course.title}
+          </Typography>
+          <Typography
+            variant="body2"
+            sx={{ color: "text.secondary",
+              mt: 0.75,
+              display: "-webkit-box",
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: "vertical",
+              overflow: "hidden",
+            }}
+          >
+            {course.description}
+          </Typography>
+        </Box>
+      </ButtonBase>
 
       {/* Owner menu in top-right */}
       {isOwner && onDelete && (
@@ -101,16 +143,20 @@ export default function CourseCard({
           <IconButton
             size="small"
             onClick={handleMenuOpen}
+            aria-label="Course actions"
             sx={{
               position: "absolute",
-              top: 8,
-              right: 8,
-              bgcolor: "rgba(0,0,0,0.45)",
-              color: "#fff",
-              "&:hover": { bgcolor: "rgba(0,0,0,0.65)" },
+              top: 10,
+              right: 10,
+              bgcolor: "background.paper",
+              color: "text.primary",
+              border: 1,
+              borderColor: "divider",
+              boxShadow: "0 2px 6px rgba(20,24,20,.12)",
+              "&:hover": { bgcolor: "background.paper", borderColor: "text.disabled" },
             }}
           >
-            <MoreVertRoundedIcon fontSize="small" />
+            <MoreHorizRoundedIcon fontSize="small" />
           </IconButton>
           <Menu
             anchorEl={menuAnchor}
@@ -120,75 +166,45 @@ export default function CourseCard({
             transformOrigin={{ vertical: "top", horizontal: "right" }}
           >
             <MenuItem onClick={handleDeleteClick} sx={{ color: "error.main" }}>
-              <DeleteOutlineRoundedIcon
-                fontSize="small"
-                sx={{ mr: 1 }}
-              />
+              <DeleteOutlineRoundedIcon fontSize="small" sx={{ mr: 1 }} />
               Delete course
             </MenuItem>
           </Menu>
         </>
       )}
 
-      <CardContent sx={{ flexGrow: 1 }}>
-        <Stack direction="row" spacing={1} alignItems="flex-start">
-          <Typography variant="h6" sx={{ flexGrow: 1, lineHeight: 1.3 }}>
-            {course.title}
-          </Typography>
-          {course.category && (
-            <Chip label={course.category} size="small" />
-          )}
-        </Stack>
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          sx={{
-            mt: 1.5,
-            display: "-webkit-box",
-            WebkitLineClamp: 3,
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-          }}
-        >
-          {course.description}
-        </Typography>
-      </CardContent>
-
-      <CardActions
-        sx={{ justifyContent: "space-between", px: 2, pb: 2, pt: 0 }}
+      <Stack
+        direction="row"
+        sx={{ alignItems: "center", justifyContent: "space-between", px: 2.5, pb: 2.25, pt: 0.5, minHeight: 48 }}
       >
-        <Button
-          size="small"
-          onClick={() => navigate(`/courses/${course.id}`)}
-        >
-          Details
-        </Button>
-
         {isOwner ? (
           <Chip label="You teach this" color="primary" size="small" />
         ) : isEnrolled ? (
-          <Chip
-            icon={<CheckCircleRoundedIcon />}
-            label="Enrolled"
-            color="success"
-            size="small"
-            variant="outlined"
-          />
-        ) : (
-          <Button
-            variant="contained"
-            size="small"
-            onClick={onEnroll}
-            disabled={enrolling}
-          >
-            {enrolling ? (
-              <CircularProgress size={18} color="inherit" />
-            ) : (
-              "Enroll"
-            )}
+          <Chip icon={<CheckRoundedIcon />} label="Enrolled" color="success" size="small" />
+        ) : onEnroll ? (
+          <Button variant="contained" size="small" onClick={onEnroll} disabled={enrolling} sx={{ minWidth: 76 }}>
+            {enrolling ? <CircularProgress size={16} color="inherit" /> : "Enroll"}
           </Button>
+        ) : (
+          <span />
         )}
-      </CardActions>
-    </Card>
+
+        <Button
+          size="small"
+          color="inherit"
+          onClick={open}
+          endIcon={<ArrowForwardRoundedIcon />}
+          sx={{
+            color: "text.secondary",
+            mr: -1,
+            "& .MuiButton-endIcon": { transition: "transform .2s", ml: 0.5 },
+            "&:hover": { color: "text.primary", bgcolor: "transparent" },
+            "&:hover .MuiButton-endIcon": { transform: "translateX(3px)" },
+          }}
+        >
+          {isOwner ? "Manage" : isEnrolled ? "Continue" : "Details"}
+        </Button>
+      </Stack>
+    </Paper>
   );
 }

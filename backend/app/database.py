@@ -25,6 +25,14 @@ assignments_collection = db["assignments"]
 submissions_collection = db["submissions"]
 live_sessions_collection = db["live_sessions"]
 categories_collection = db["categories"]
+quizzes_collection = db["quizzes"]
+quiz_attempts_collection = db["quiz_attempts"]
+forum_threads_collection = db["forum_threads"]
+forum_replies_collection = db["forum_replies"]
+grading_settings_collection = db["grading_settings"]
+gradebooks_collection = db["gradebooks"]        # one per course: items, weights, scale, status
+grade_records_collection = db["grade_records"]  # one per (course, student): the marks
+grade_audit_logs_collection = db["grade_audit_logs"]  # history of important grade changes
 
 
 async def create_indexes() -> None:
@@ -46,6 +54,17 @@ async def create_indexes() -> None:
     await live_sessions_collection.create_index("course_id")
     await live_sessions_collection.create_index("start_time")
     await categories_collection.create_index("name", unique=True)
+    await quizzes_collection.create_index("course_id")
+    await quiz_attempts_collection.create_index([("quiz_id", 1), ("student_id", 1)])
+    await forum_threads_collection.create_index(
+        [("course_id", 1), ("is_pinned", -1), ("last_activity_at", -1)]
+    )
+    await forum_replies_collection.create_index([("thread_id", 1), ("created_at", 1)])
+    await gradebooks_collection.create_index("course_id", unique=True)
+    await grade_records_collection.create_index(
+        [("course_id", 1), ("student_id", 1)], unique=True
+    )
+    await grade_audit_logs_collection.create_index([("course_id", 1), ("created_at", -1)])
 
 
 # Default categories seeded on startup. Idempotent — only inserts missing names.

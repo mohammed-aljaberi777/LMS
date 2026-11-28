@@ -12,12 +12,11 @@ import {
   Button,
   CircularProgress,
   Link,
-  Paper,
   Stack,
   TextField,
-  Typography,
 } from "@mui/material";
-import SchoolRoundedIcon from "@mui/icons-material/SchoolRounded";
+
+import AuthLayout from "../components/AuthLayout";
 
 import { useAuth } from "../auth/AuthContext";
 
@@ -55,33 +54,21 @@ export default function RegisterPage() {
   }
 
   return (
-    <Box
-      sx={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        bgcolor: "background.default",
-        px: 2,
-      }}
+    <AuthLayout
+      title="Create your account"
+      subtitle="You'll start as a student. Instructors can upgrade from their profile."
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link component={RouterLink} to="/login">
+            Log in
+          </Link>
+        </>
+      }
     >
-      <Paper
-        component="form"
-        onSubmit={handleSubmit}
-        sx={{ p: 5, maxWidth: 420, width: "100%" }}
-      >
-        <Box sx={{ textAlign: "center", mb: 3 }}>
-          <SchoolRoundedIcon sx={{ fontSize: 48, color: "primary.main" }} />
-          <Typography variant="h4" sx={{ mt: 1 }}>
-            Create your account
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            You'll be registered as a Student
-          </Typography>
-        </Box>
-
+      <Box component="form" onSubmit={handleSubmit}>
         {error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
+          <Alert severity="error" sx={{ mb: 2.5 }}>
             {error}
           </Alert>
         )}
@@ -112,36 +99,15 @@ export default function RegisterPage() {
             onChange={(e) => setPassword(e.target.value)}
             required
             fullWidth
-            inputProps={{ minLength: 8 }}
+            slotProps={{ htmlInput: { minLength: 8 } }}
             autoComplete="new-password"
             helperText="At least 8 characters"
           />
-          <Button
-            type="submit"
-            variant="contained"
-            size="large"
-            disabled={submitting}
-          >
-            {submitting ? (
-              <CircularProgress size={24} color="inherit" />
-            ) : (
-              "Create account"
-            )}
+          <Button type="submit" variant="contained" size="large" disabled={submitting} fullWidth>
+            {submitting ? <CircularProgress size={22} color="inherit" /> : "Create account"}
           </Button>
         </Stack>
-
-        <Typography
-          variant="body2"
-          color="text.secondary"
-          align="center"
-          sx={{ mt: 3 }}
-        >
-          Already have an account?{" "}
-          <Link component={RouterLink} to="/login">
-            Login
-          </Link>
-        </Typography>
-      </Paper>
-    </Box>
+      </Box>
+    </AuthLayout>
   );
 }

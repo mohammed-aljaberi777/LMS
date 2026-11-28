@@ -44,6 +44,7 @@ import {
   getMyProfile,
   updateMyProfile,
 } from "../api/users";
+import { PageSkeleton } from "../components/ui";
 
 function initialsFromName(name = "") {
   return name
@@ -186,9 +187,7 @@ export default function ProfilePage() {
 
   if (loading || !profile) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
-        <CircularProgress />
-      </Box>
+      <PageSkeleton variant="list" />
     );
   }
 
@@ -200,38 +199,36 @@ export default function ProfilePage() {
           position: "relative",
           borderRadius: 3,
           overflow: "hidden",
-          background: (t) =>
-            t.palette.mode === "dark"
-              ? `linear-gradient(135deg, ${t.palette.primary.dark} 0%, ${t.palette.secondary.dark} 100%)`
-              : `linear-gradient(135deg, ${t.palette.primary.main} 0%, ${t.palette.secondary.main} 100%)`,
-          color: "primary.contrastText",
+          bgcolor: (t) => t.palette.surface.ink,
+          backgroundImage:
+            "repeating-linear-gradient(0deg, transparent 0 35px, rgba(255,255,255,0.035) 35px 36px)",
+          color: "#EEF3EF",
           p: { xs: 3, sm: 5 },
           mb: 4,
         }}
       >
-        <Stack
+        <Stack sx={{ alignItems: "center" }}
           direction={{ xs: "column", sm: "row" }}
           spacing={3}
-          alignItems="center"
         >
           <Avatar
             sx={{
               width: 96,
               height: 96,
-              bgcolor: "rgba(255,255,255,0.18)",
-              color: "primary.contrastText",
-              fontSize: 36,
-              fontWeight: 700,
-              border: "3px solid rgba(255,255,255,0.25)",
+              bgcolor: "rgba(255,255,255,0.1)",
+              color: "#EEF3EF",
+              fontSize: 32,
+              fontWeight: 600,
+              border: "1px solid rgba(255,255,255,0.2)",
             }}
           >
             {initialsFromName(profile.name)}
           </Avatar>
           <Box sx={{ textAlign: { xs: "center", sm: "left" } }}>
-            <Typography variant="h4" sx={{ fontWeight: 700 }}>
+            <Typography variant="h4" component="h1">
               {profile.name}
             </Typography>
-            <Typography sx={{ opacity: 0.9, mt: 0.5 }}>
+            <Typography sx={{ opacity: 0.75, mt: 0.5 }}>
               {profile.email}
             </Typography>
             <Box sx={{ mt: 1.5 }}>
@@ -240,11 +237,11 @@ export default function ProfilePage() {
                 label={profile.role}
                 color={roleColor(profile.role)}
                 sx={{
-                  bgcolor: "rgba(255,255,255,0.2)",
-                  color: "primary.contrastText",
+                  bgcolor: "rgba(255,255,255,0.12)",
+                  color: "#EEF3EF",
                   textTransform: "capitalize",
                   fontWeight: 600,
-                  "& .MuiChip-icon": { color: "primary.contrastText" },
+                  "& .MuiChip-icon": { color: "#EEF3EF" },
                 }}
               />
             </Box>
@@ -258,10 +255,8 @@ export default function ProfilePage() {
           variant="outlined"
           sx={{
             mb: 3,
-            borderColor: "primary.main",
-            borderWidth: 1.5,
-            bgcolor: (t) =>
-              t.palette.mode === "dark" ? "primary.dark" : "primary.50",
+            borderColor: "primary.100",
+            bgcolor: "primary.50",
           }}
         >
           <CardContent
@@ -269,11 +264,11 @@ export default function ProfilePage() {
             component="form"
             onSubmit={handleBecomeInstructor}
           >
-            <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 1 }}>
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", mb: 1 }}>
               <CastForEducationRoundedIcon color="primary" />
               <Typography variant="h6">Are you an instructor?</Typography>
             </Stack>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+            <Typography variant="body2" sx={{ color: "text.secondary", mb: 2 }}>
               If you have an instructor access code, enter it here to be
               promoted from Student to Instructor.
             </Typography>
@@ -292,7 +287,7 @@ export default function ProfilePage() {
                 fullWidth
                 size="small"
                 placeholder="e.g. TEACH2026"
-                InputProps={{
+                slotProps={{ input: {
                   startAdornment: (
                     <InputAdornment position="start">
                       <VpnKeyRoundedIcon
@@ -301,7 +296,7 @@ export default function ProfilePage() {
                       />
                     </InputAdornment>
                   ),
-                }}
+                } }}
               />
               <Button
                 type="submit"
@@ -333,9 +328,7 @@ export default function ProfilePage() {
           <CardContent sx={{ p: 3 }}>
             <Stack
               direction="row"
-              alignItems="center"
-              justifyContent="space-between"
-              sx={{ mb: 2 }}
+              sx={{ alignItems: "center", justifyContent: "space-between", mb: 2 }}
             >
               <Typography variant="h6">Personal information</Typography>
               {!editingName && (
@@ -353,21 +346,21 @@ export default function ProfilePage() {
             <Stack spacing={2.5}>
               {/* Name */}
               <Box>
-                <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
                   <BadgeRoundedIcon fontSize="small" color="action" />
-                  <Typography variant="caption" color="text.secondary">
+                  <Typography sx={{ color: "text.secondary" }} variant="caption">
                     NAME
                   </Typography>
                 </Stack>
                 {editingName ? (
-                  <Stack direction="row" spacing={1} alignItems="center">
+                  <Stack sx={{ alignItems: "center" }} direction="row" spacing={1}>
                     <TextField
                       value={nameDraft}
                       onChange={(e) => setNameDraft(e.target.value)}
                       autoFocus
                       fullWidth
                       size="small"
-                      inputProps={{ maxLength: 80 }}
+                      slotProps={{ htmlInput: { maxLength: 80 } }}
                     />
                     <IconButton
                       color="success"
@@ -391,23 +384,23 @@ export default function ProfilePage() {
 
               {/* Email */}
               <Box>
-                <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
                   <EmailRoundedIcon fontSize="small" color="action" />
-                  <Typography variant="caption" color="text.secondary">
+                  <Typography sx={{ color: "text.secondary" }} variant="caption">
                     EMAIL
                   </Typography>
                 </Stack>
                 <Typography variant="body1">{profile.email}</Typography>
-                <Typography variant="caption" color="text.secondary">
+                <Typography sx={{ color: "text.secondary" }} variant="caption">
                   Email cannot be changed.
                 </Typography>
               </Box>
 
               {/* Joined */}
               <Box>
-                <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
                   <CalendarMonthRoundedIcon fontSize="small" color="action" />
-                  <Typography variant="caption" color="text.secondary">
+                  <Typography sx={{ color: "text.secondary" }} variant="caption">
                     JOINED
                   </Typography>
                 </Stack>
@@ -426,7 +419,7 @@ export default function ProfilePage() {
         {/* ---------- Security ---------- */}
         <Card variant="outlined">
           <CardContent sx={{ p: 3 }} component="form" onSubmit={handleChangePassword}>
-            <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 2 }}>
               <LockResetRoundedIcon />
               <Typography variant="h6">Change password</Typography>
             </Stack>
@@ -443,7 +436,7 @@ export default function ProfilePage() {
                 fullWidth
                 size="small"
                 required
-                InputProps={{
+                slotProps={{ input: {
                   endAdornment: (
                     <InputAdornment position="end">
                       <IconButton
@@ -459,7 +452,7 @@ export default function ProfilePage() {
                       </IconButton>
                     </InputAdornment>
                   ),
-                }}
+                } }}
               />
               <TextField
                 label="New password"
@@ -469,9 +462,8 @@ export default function ProfilePage() {
                 fullWidth
                 size="small"
                 required
-                inputProps={{ minLength: 8 }}
-                helperText="At least 8 characters."
-                InputProps={{
+                                helperText="At least 8 characters."
+                slotProps={{ htmlInput: { minLength: 8 }, input: {
                   endAdornment: (
                     <InputAdornment position="end">
                       <IconButton
@@ -487,7 +479,7 @@ export default function ProfilePage() {
                       </IconButton>
                     </InputAdornment>
                   ),
-                }}
+                } }}
               />
               <TextField
                 label="Confirm new password"

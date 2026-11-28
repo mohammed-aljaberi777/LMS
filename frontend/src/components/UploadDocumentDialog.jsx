@@ -90,7 +90,7 @@ export default function UploadDocumentDialog({ open, onClose, onUpload }) {
             />
           </Button>
 
-          <Typography variant="caption" color="text.secondary">
+          <Typography sx={{ color: "text.secondary" }} variant="caption">
             Allowed types: PDF, Word (.doc/.docx), PowerPoint (.ppt/.pptx),
             Excel (.xls/.xlsx). Max 10 MB.
           </Typography>

@@ -5,21 +5,15 @@
  */
 
 import { useEffect, useState } from "react";
-import {
-  Alert,
-  Box,
-  Button,
-  CircularProgress,
-  Snackbar,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Paper, Snackbar } from "@mui/material";
+import CastForEducationRoundedIcon from "@mui/icons-material/CastForEducationRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 
 import { useAuth } from "../auth/AuthContext";
 import { createCourse, deleteCourse, listCourses } from "../api/courses";
 import CourseCard from "../components/CourseCard";
 import CreateCourseDialog from "../components/CreateCourseDialog";
+import { EmptyState, PageHeader, PageSkeleton, cardGrid } from "../components/ui";
 
 export default function TeachingPage() {
   const { user } = useAuth();
@@ -64,33 +58,25 @@ export default function TeachingPage() {
 
   if (loading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
-        <CircularProgress />
-      </Box>
+      <PageSkeleton variant="cards" />
     );
   }
 
   return (
     <Box>
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        alignItems={{ xs: "flex-start", sm: "center" }}
-        justifyContent="space-between"
-        spacing={1}
-        sx={{ mb: 1 }}
-      >
-        <Typography variant="h4">Teaching</Typography>
-        <Button
-          variant="contained"
-          startIcon={<AddRoundedIcon />}
-          onClick={() => setDialogOpen(true)}
-        >
-          New course
-        </Button>
-      </Stack>
-      <Typography color="text.secondary" sx={{ mb: 3 }}>
-        Courses you teach.
-      </Typography>
+      <PageHeader
+        title="Teaching"
+        description="Courses you teach. Open one to add materials, quizzes and live sessions."
+        actions={
+          <Button
+            variant="contained"
+            startIcon={<AddRoundedIcon />}
+            onClick={() => setDialogOpen(true)}
+          >
+            New course
+          </Button>
+        }
+      />
 
       {error && (
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -99,28 +85,26 @@ export default function TeachingPage() {
       )}
 
       {courses.length === 0 ? (
-        <Typography color="text.secondary">
-          You haven't created any courses yet. Click <strong>New course</strong> to get started.
-        </Typography>
+        <Paper>
+          <EmptyState
+            icon={CastForEducationRoundedIcon}
+            title="You haven't created any courses yet"
+            description="Create your first course, then add materials, assignments and quizzes."
+            action={
+              <Button
+                variant="contained"
+                startIcon={<AddRoundedIcon />}
+                onClick={() => setDialogOpen(true)}
+              >
+                New course
+              </Button>
+            }
+          />
+        </Paper>
       ) : (
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "1fr",
-              sm: "1fr 1fr",
-              md: "1fr 1fr 1fr",
-            },
-            gap: 3,
-          }}
-        >
+        <Box sx={cardGrid}>
           {courses.map((course) => (
-            <CourseCard
-              key={course.id}
-              course={course}
-              isOwner
-              onDelete={handleDelete}
-            />
+            <CourseCard key={course.id} course={course} isOwner onDelete={handleDelete} />
           ))}
         </Box>
       )}

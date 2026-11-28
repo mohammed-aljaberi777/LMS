@@ -33,6 +33,8 @@ def _assignment_to_response(a: dict[str, Any]) -> AssignmentResponse:
         title=a["title"],
         instructions=a.get("instructions"),
         due_date=a["due_date"],
+        max_points=a.get("max_points", 100),
+        allow_resubmission=a.get("allow_resubmission", True),
         file_path=a.get("file_path"),
         original_filename=a.get("original_filename"),
         mime_type=a.get("mime_type"),

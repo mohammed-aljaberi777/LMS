@@ -24,7 +24,6 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
 import UploadFileRoundedIcon from "@mui/icons-material/UploadFileRounded";
 import VideoLibraryRoundedIcon from "@mui/icons-material/VideoLibraryRounded";
@@ -53,12 +52,15 @@ import AnnounceDialog from "../components/AnnounceDialog";
 import MaterialList from "../components/MaterialList";
 import LiveSessionList from "../components/LiveSessionList";
 import CreateLiveSessionDialog from "../components/CreateLiveSessionDialog";
+import CourseQuizzesSection from "../components/CourseQuizzesSection";
+import CourseForumPreview from "../components/CourseForumPreview";
 import { postAnnouncement } from "../api/notifications";
 import {
   createLiveSession,
   deleteLiveSession,
   listCourseLiveSessions,
 } from "../api/liveSessions";
+import { BackLink, CourseCover, PageSkeleton } from "../components/ui";
 
 export default function CourseDetailPage() {
   const { courseId } = useParams();
@@ -248,22 +250,14 @@ export default function CourseDetailPage() {
 
   if (loading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
-        <CircularProgress />
-      </Box>
+      <PageSkeleton variant="detail" />
     );
   }
 
   if (error) {
     return (
       <Box>
-        <Button
-          startIcon={<ArrowBackRoundedIcon />}
-          onClick={() => navigate(-1)}
-          sx={{ mb: 2 }}
-        >
-          Back
-        </Button>
+        <BackLink onClick={() => navigate(-1)}>Back</BackLink>
         <Alert severity="error">{error}</Alert>
       </Box>
     );
@@ -271,101 +265,81 @@ export default function CourseDetailPage() {
 
   return (
     <Box>
-      <Button
-        startIcon={<ArrowBackRoundedIcon />}
-        onClick={() => navigate(-1)}
-        sx={{ mb: 2 }}
-      >
-        Back
-      </Button>
+      <BackLink onClick={() => navigate(-1)}>Back</BackLink>
 
       {/* ---------- Course info ---------- */}
-      <Paper sx={{ overflow: "hidden" }}>
-        {course.thumbnail_url && (
-          <Box
-            component="img"
-            src={buildAssetUrl(course.thumbnail_url)}
-            alt={course.title}
-            sx={{
-              width: "100%",
-              maxHeight: 280,
-              objectFit: "cover",
-              display: "block",
-            }}
-          />
-        )}
-        <Box sx={{ p: 4 }}>
-        <Stack
-          direction="row"
-          spacing={2}
-          alignItems="flex-start"
-          sx={{ mb: 2 }}
-        >
-          <Typography variant="h4" sx={{ flexGrow: 1 }}>
+      <Paper
+        sx={{
+          overflow: "hidden",
+          display: "grid",
+          gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1.4fr) minmax(0, 1fr)" },
+        }}
+      >
+        <Box sx={{ p: { xs: 3, sm: 4, md: 5 }, order: { xs: 2, md: 1 } }}>
+          <Typography variant="overline" sx={{ color: "text.secondary", display: "block", mb: 1 }}>
+            {course.category || "Course"}
+          </Typography>
+          <Typography variant="h3" component="h1" sx={{ fontSize: { xs: "1.75rem", sm: "2.25rem" } }}>
             {course.title}
           </Typography>
-          {course.category && <Chip label={course.category} />}
-        </Stack>
 
-        <Typography
-          color="text.secondary"
-          sx={{ whiteSpace: "pre-wrap", mb: 3 }}
-        >
-          {course.description}
-        </Typography>
-
-        <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
-          {isOwner ? (
-            <>
-              <Chip label="You teach this course" color="primary" />
-              <Button
-                variant="contained"
-                color="info"
-                startIcon={<CampaignRoundedIcon />}
-                onClick={() => setAnnounceOpen(true)}
-              >
-                Announce
-              </Button>
-            </>
-          ) : isEnrolled ? (
-            <Chip
-              icon={<CheckCircleRoundedIcon />}
-              label="Enrolled"
-              color="success"
-              variant="outlined"
-            />
-          ) : (
-            <Button
-              variant="contained"
-              size="large"
-              onClick={handleEnroll}
-              disabled={enrolling}
-            >
-              {enrolling ? (
-                <CircularProgress size={22} color="inherit" />
-              ) : (
-                "Enrol in this course"
-              )}
-            </Button>
-          )}
-          <Typography variant="caption" color="text.secondary">
-            Created {new Date(course.created_at).toLocaleDateString()}
+          <Typography sx={{ color: "text.secondary", whiteSpace: "pre-wrap", mt: 2, mb: 3.5, maxWidth: 620 }}>
+            {course.description}
           </Typography>
-        </Stack>
+
+          <Stack direction="row" useFlexGap sx={{ alignItems: "center", flexWrap: "wrap", gap: 1.5 }}>
+            {isOwner ? (
+              <>
+                <Button
+                  variant="contained"
+                  startIcon={<CampaignRoundedIcon />}
+                  onClick={() => setAnnounceOpen(true)}
+                >
+                  Announce
+                </Button>
+                <Chip label="You teach this course" color="primary" />
+              </>
+            ) : isEnrolled ? (
+              <Chip icon={<CheckCircleRoundedIcon />} label="Enrolled" color="success" />
+            ) : (
+              <Button variant="contained" size="large" onClick={handleEnroll} disabled={enrolling}>
+                {enrolling ? <CircularProgress size={22} color="inherit" /> : "Enrol in this course"}
+              </Button>
+            )}
+            <Typography sx={{ color: "text.secondary" }} variant="caption">
+              Created {new Date(course.created_at).toLocaleDateString()}
+            </Typography>
+          </Stack>
+        </Box>
+
+        <Box
+          sx={{
+            order: { xs: 1, md: 2 },
+            borderLeft: { md: 1 },
+            borderBottom: { xs: 1, md: 0 },
+            borderColor: { xs: "divider", md: "divider" },
+            minHeight: { xs: 160, md: 260 },
+            position: "relative",
+          }}
+        >
+          <CourseCover
+            title={course.title}
+            src={buildAssetUrl(course.thumbnail_url)}
+            height="100%"
+            sx={{ position: "absolute", inset: 0 }}
+          />
         </Box>
       </Paper>
 
       {/* ---------- Live Sessions ---------- */}
-      <Paper sx={{ p: 4, mt: 3 }}>
+      <Paper sx={{ p: { xs: 2.5, sm: 4 }, mt: 3 }}>
         <Stack
           direction={{ xs: "column", sm: "row" }}
           spacing={2}
-          alignItems={{ xs: "flex-start", sm: "center" }}
-          justifyContent="space-between"
-          sx={{ mb: 2 }}
+          sx={{ alignItems: { xs: "flex-start", sm: "center" }, justifyContent: "space-between", mb: 2 }}
         >
-          <Stack direction="row" spacing={1} alignItems="center">
-            <VideocamRoundedIcon color="error" />
+          <Stack sx={{ alignItems: "center" }} direction="row" spacing={1}>
+            <VideocamRoundedIcon color="error" sx={{ fontSize: 22 }} />
             <Typography variant="h5">Live Sessions</Typography>
           </Stack>
           {isOwner && (
@@ -393,21 +367,29 @@ export default function CourseDetailPage() {
           />
         ) : (
           <Box sx={{ py: 3, textAlign: "center" }}>
-            <Typography color="text.secondary">
+            <Typography sx={{ color: "text.secondary" }}>
               Enrol in this course to see live sessions.
             </Typography>
           </Box>
         )}
       </Paper>
 
+      {/* ---------- Quizzes ---------- */}
+      <CourseQuizzesSection
+        courseId={course.id}
+        isOwner={Boolean(isOwner)}
+        canView={Boolean(canSeeMaterials && !accessDenied)}
+      />
+
+      {/* ---------- Discussion ---------- */}
+      <CourseForumPreview courseId={course.id} canView={Boolean(canSeeMaterials && !accessDenied)} />
+
       {/* ---------- Materials ---------- */}
-      <Paper sx={{ p: 4, mt: 3 }}>
+      <Paper sx={{ p: { xs: 2.5, sm: 4 }, mt: 3 }}>
         <Stack
           direction={{ xs: "column", sm: "row" }}
           spacing={2}
-          alignItems={{ xs: "flex-start", sm: "center" }}
-          justifyContent="space-between"
-          sx={{ mb: 2 }}
+          sx={{ alignItems: { xs: "flex-start", sm: "center" }, justifyContent: "space-between", mb: 2 }}
         >
           <Typography variant="h5">Materials</Typography>
           {isOwner && (
@@ -440,7 +422,7 @@ export default function CourseDetailPage() {
           />
         ) : (
           <Box sx={{ py: 3, textAlign: "center" }}>
-            <Typography color="text.secondary">
+            <Typography sx={{ color: "text.secondary" }}>
               Enrol in this course to view its materials.
             </Typography>
           </Box>

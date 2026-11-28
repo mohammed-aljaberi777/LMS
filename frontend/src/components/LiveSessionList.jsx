@@ -37,7 +37,7 @@ function StatusBadge({ status }) {
               width: 8,
               height: 8,
               borderRadius: "50%",
-              bgcolor: "#fff",
+              bgcolor: "currentColor",
               ml: 0.75,
               animation: "lms-pulse 1.4s ease-in-out infinite",
               "@keyframes lms-pulse": {
@@ -94,7 +94,7 @@ export default function LiveSessionList({
     return (
       <Box sx={{ py: 3, textAlign: "center" }}>
         <VideocamRoundedIcon sx={{ fontSize: 40, color: "text.disabled" }} />
-        <Typography color="text.secondary" sx={{ mt: 1 }}>
+        <Typography sx={{ color: "text.secondary", mt: 1 }}>
           {emptyMessage}
         </Typography>
       </Box>
@@ -124,14 +124,12 @@ export default function LiveSessionList({
               opacity: status === "ended" ? 0.6 : 1,
             }}
           >
-            <Stack
+            <Stack sx={{ alignItems: { xs: "flex-start", sm: "center" }, justifyContent: "space-between" }}
               direction={{ xs: "column", sm: "row" }}
               spacing={2}
-              alignItems={{ xs: "flex-start", sm: "center" }}
-              justifyContent="space-between"
             >
               <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-                <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
                   <StatusBadge status={status} />
                   <Chip
                     size="small"
@@ -143,21 +141,20 @@ export default function LiveSessionList({
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
                   {s.title}
                 </Typography>
-                <Typography variant="body2" color="text.secondary">
+                <Typography sx={{ color: "text.secondary" }} variant="body2">
                   {formatTimeRange(s)} · {s.duration_minutes} min
                 </Typography>
                 {s.description && (
                   <Typography
                     variant="body2"
-                    color="text.secondary"
-                    sx={{ mt: 0.5, whiteSpace: "pre-wrap" }}
+                    sx={{ color: "text.secondary", mt: 0.5, whiteSpace: "pre-wrap" }}
                   >
                     {s.description}
                   </Typography>
                 )}
               </Box>
 
-              <Stack direction="row" spacing={1} alignItems="center">
+              <Stack sx={{ alignItems: "center" }} direction="row" spacing={1}>
                 {status === "ended" ? (
                   <Button size="small" disabled>
                     Ended

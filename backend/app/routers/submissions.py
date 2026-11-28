@@ -1,10 +1,12 @@
 """
 Submission endpoints.
 
-POST /assignments/{assignment_id}/submit                -> student uploads (replaces on re-submit)
-GET  /assignments/{assignment_id}/submissions           -> instructor lists ALL submissions
-GET  /assignments/{assignment_id}/submissions/mine      -> student sees their own
-GET  /submissions/{submission_id}/download              -> instructor OR submitter
+POST  /assignments/{assignment_id}/submit           -> student uploads
+                                                       (re-submit only if the assignment allows it)
+GET   /assignments/{assignment_id}/submissions      -> instructor lists ALL submissions (with student names)
+GET   /assignments/{assignment_id}/submissions/mine -> student sees their own (incl. grade + feedback)
+GET   /submissions/{submission_id}/download         -> instructor OR submitter
+PATCH /submissions/{submission_id}/grade            -> owning instructor grades + gives feedback
 """
 
 import os
@@ -25,15 +27,17 @@ from fastapi import (
 from fastapi.responses import FileResponse
 
 from app.config import settings
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, require_instructor
 from app.database import (
     assignments_collection,
     courses_collection,
     enrollments_collection,
     submissions_collection,
+    users_collection,
 )
-from app.models.submission import SubmissionResponse
+from app.models.submission import GradeRequest, SubmissionResponse
 from app.routers.materials import ALLOWED_DOCUMENT_TYPES
+from app.services.notifications import notify_user
 
 
 router = APIRouter(tags=["submissions"])
@@ -63,16 +67,23 @@ def _parse_object_id(raw: str, field_name: str = "id") -> ObjectId:
         )
 
 
-def _submission_to_response(s: dict[str, Any]) -> SubmissionResponse:
+def _submission_to_response(
+    s: dict[str, Any], student: Optional[dict[str, Any]] = None
+) -> SubmissionResponse:
     return SubmissionResponse(
         id=str(s["_id"]),
         assignment_id=str(s["assignment_id"]),
         student_id=str(s["student_id"]),
+        student_name=student.get("name") if student else None,
+        student_email=student.get("email") if student else None,
         file_path=s["file_path"],
         original_filename=s["original_filename"],
         mime_type=s["mime_type"],
         submitted_at=s["submitted_at"],
         is_late=s["is_late"],
+        grade=s.get("grade"),
+        feedback=s.get("feedback"),
+        graded_at=s.get("graded_at"),
     )
 
 
@@ -93,6 +104,11 @@ async def _is_enrolled(course_oid: ObjectId, user_oid: ObjectId) -> bool:
     return enrollment is not None
 
 
+def _format_points(value: float) -> str:
+    """85.0 -> '85', 87.5 -> '87.5'"""
+    return str(int(value)) if float(value).is_integer() else str(value)
+
+
 # ============================================================
 # Endpoints
 # ============================================================
@@ -101,7 +117,7 @@ async def _is_enrolled(course_oid: ObjectId, user_oid: ObjectId) -> bool:
     "/assignments/{assignment_id}/submit",
     response_model=SubmissionResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Submit (or re-submit) a file for an assignment — enrolled students",
+    summary="Submit (or re-submit, if allowed) a file for an assignment — enrolled students",
 )
 async def submit_assignment(
     assignment_id: str,
@@ -109,16 +125,18 @@ async def submit_assignment(
     current_user: Annotated[dict[str, Any], Depends(get_current_user)],
 ) -> SubmissionResponse:
     """
-    Any user enrolled in the course can submit. Re-submitting REPLACES the
-    previous file (old file is deleted from disk).
-    Submissions after the due_date are allowed but marked is_late = true.
+    Rules:
+      - Caller must be enrolled in the course (and not its instructor).
+      - If the assignment has allow_resubmission = false, a second submission
+        is rejected with 409.
+      - If re-submission is allowed, the new file REPLACES the old one and any
+        previous grade/feedback is cleared (the work changed, so it needs re-grading).
+      - Submissions after the due_date are accepted but marked is_late = true.
     """
     a_oid = _parse_object_id(assignment_id, "assignment id")
     assignment = await _get_assignment_or_404(a_oid)
     course_oid = assignment["course_id"]
 
-    # Caller must be enrolled. (Instructors of the course cannot submit
-    # to their own assignment — same logic as enrollment.)
     course = await courses_collection.find_one({"_id": course_oid})
     if course is None:
         raise HTTPException(
@@ -134,6 +152,16 @@ async def submit_assignment(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You must be enrolled in this course to submit.",
+        )
+
+    # Re-submission rule — checked BEFORE we touch the disk.
+    existing = await submissions_collection.find_one(
+        {"assignment_id": a_oid, "student_id": current_user["_id"]}
+    )
+    if existing is not None and not assignment.get("allow_resubmission", True):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Resubmission is not allowed for this assignment.",
         )
 
     # Validate file.
@@ -171,16 +199,10 @@ async def submit_assignment(
         out.write(contents)
 
     now = datetime.now(timezone.utc)
-    # Compare with due_date, normalize to tz-aware for safety.
     due = assignment["due_date"]
     if isinstance(due, datetime) and due.tzinfo is None:
         due = due.replace(tzinfo=timezone.utc)
     is_late = now > due
-
-    # Upsert: replace previous submission if any (and clean up old file).
-    existing = await submissions_collection.find_one(
-        {"assignment_id": a_oid, "student_id": current_user["_id"]}
-    )
 
     if existing is not None:
         # Delete the previous file from disk (best effort).
@@ -199,12 +221,15 @@ async def submit_assignment(
                 "mime_type": file.content_type,
                 "submitted_at": now,
                 "is_late": is_late,
+                # New work → previous grade no longer applies.
+                "grade": None,
+                "feedback": None,
+                "graded_at": None,
             }},
         )
         doc = await submissions_collection.find_one({"_id": existing["_id"]})
         return _submission_to_response(doc)
 
-    # Fresh submission.
     doc: dict[str, Any] = {
         "assignment_id": a_oid,
         "student_id": current_user["_id"],
@@ -213,6 +238,9 @@ async def submit_assignment(
         "mime_type": file.content_type,
         "submitted_at": now,
         "is_late": is_late,
+        "grade": None,
+        "feedback": None,
+        "graded_at": None,
     }
     result = await submissions_collection.insert_one(doc)
     doc["_id"] = result.inserted_id
@@ -231,7 +259,6 @@ async def list_assignment_submissions(
     a_oid = _parse_object_id(assignment_id, "assignment id")
     assignment = await _get_assignment_or_404(a_oid)
 
-    # Only the course's instructor (or an admin) can see all submissions.
     course = await courses_collection.find_one({"_id": assignment["course_id"]})
     if course is None:
         raise HTTPException(
@@ -251,7 +278,14 @@ async def list_assignment_submissions(
         {"assignment_id": a_oid}
     ).sort("submitted_at", -1).to_list(length=None)
 
-    return [_submission_to_response(s) for s in docs]
+    # Look up all students in ONE query (no N+1) so the UI can show names.
+    student_ids = list({s["student_id"] for s in docs})
+    students = await users_collection.find(
+        {"_id": {"$in": student_ids}}, {"name": 1, "email": 1}
+    ).to_list(length=None)
+    by_id = {u["_id"]: u for u in students}
+
+    return [_submission_to_response(s, by_id.get(s["student_id"])) for s in docs]
 
 
 @router.get(
@@ -280,6 +314,76 @@ async def get_my_submission(
     return _submission_to_response(s)
 
 
+@router.patch(
+    "/submissions/{submission_id}/grade",
+    response_model=SubmissionResponse,
+    summary="Grade a submission and leave feedback (owning instructor only)",
+)
+async def grade_submission(
+    submission_id: str,
+    payload: GradeRequest,
+    instructor: Annotated[dict[str, Any], Depends(require_instructor)],
+) -> SubmissionResponse:
+    """
+    Security rules:
+      - Only the instructor who OWNS the course can grade (ownership check).
+      - Grade must be between 0 and the assignment's max_points.
+      - The student gets a single notification (not a course-wide fan-out).
+    Re-grading is allowed — calling this again simply overwrites the grade.
+    """
+    s_oid = _parse_object_id(submission_id, "submission id")
+    submission = await submissions_collection.find_one({"_id": s_oid})
+    if submission is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Submission not found.",
+        )
+
+    assignment = await _get_assignment_or_404(submission["assignment_id"])
+    course = await courses_collection.find_one({"_id": assignment["course_id"]})
+    if course is None or course["instructor_id"] != instructor["_id"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only grade submissions in courses you own.",
+        )
+
+    max_points = assignment.get("max_points", 100)
+    if payload.grade > max_points:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Grade cannot exceed the maximum of {max_points} points.",
+        )
+
+    feedback_clean = payload.feedback.strip() if payload.feedback else None
+    now = datetime.now(timezone.utc)
+
+    await submissions_collection.update_one(
+        {"_id": s_oid},
+        {"$set": {
+            "grade": payload.grade,
+            "feedback": feedback_clean or None,
+            "graded_at": now,
+        }},
+    )
+    submission.update(
+        {"grade": payload.grade, "feedback": feedback_clean or None, "graded_at": now}
+    )
+
+    # Tell only this student.
+    await notify_user(
+        submission["student_id"],
+        "grade_posted",
+        f"Your submission for '{assignment['title']}' was graded: "
+        f"{_format_points(payload.grade)}/{max_points}",
+        course_id=course["_id"],
+    )
+
+    student = await users_collection.find_one(
+        {"_id": submission["student_id"]}, {"name": 1, "email": 1}
+    )
+    return _submission_to_response(submission, student)
+
+
 @router.get(
     "/submissions/{submission_id}/download",
     summary="Download a submission file (course instructor OR the submitter)",
@@ -301,7 +405,6 @@ async def download_submission(
     allowed = is_submitter or current_user["role"] == "admin"
 
     if not allowed:
-        # Check if caller is the instructor of the course this submission belongs to.
         assignment = await assignments_collection.find_one(
             {"_id": submission["assignment_id"]}
         )

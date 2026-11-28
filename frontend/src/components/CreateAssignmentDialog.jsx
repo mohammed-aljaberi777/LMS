@@ -17,8 +17,10 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   MenuItem,
   Stack,
+  Switch,
   TextField,
   Typography,
 } from "@mui/material";
@@ -46,6 +48,8 @@ export default function CreateAssignmentDialog({
   const [instructions, setInstructions] = useState("");
   const [dueDate, setDueDate] = useState(defaultDueDate());
   const [file, setFile] = useState(null);
+  const [maxPoints, setMaxPoints] = useState(100);
+  const [allowResubmission, setAllowResubmission] = useState(true);
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -60,6 +64,8 @@ export default function CreateAssignmentDialog({
     setInstructions("");
     setDueDate(defaultDueDate());
     setFile(null);
+    setMaxPoints(100);
+    setAllowResubmission(true);
     setError(null);
   }
 
@@ -83,6 +89,11 @@ export default function CreateAssignmentDialog({
       setError("Pick a due date.");
       return;
     }
+    const points = Number(maxPoints);
+    if (!Number.isInteger(points) || points < 1 || points > 1000) {
+      setError("Max points must be a whole number between 1 and 1000.");
+      return;
+    }
     setSubmitting(true);
     try {
       // Convert datetime-local "YYYY-MM-DDTHH:MM" to ISO with timezone
@@ -93,6 +104,8 @@ export default function CreateAssignmentDialog({
         dueDate: isoDueDate,
         instructions: instructions.trim() || undefined,
         file: file || undefined,
+        maxPoints: points,
+        allowResubmission,
       });
       handleClose();
     } catch (err) {
@@ -135,7 +148,7 @@ export default function CreateAssignmentDialog({
             onChange={(e) => setTitle(e.target.value)}
             fullWidth
             autoFocus
-            inputProps={{ maxLength: 120 }}
+            slotProps={{ htmlInput: { maxLength: 120 } }}
           />
 
           <TextField
@@ -145,20 +158,51 @@ export default function CreateAssignmentDialog({
             fullWidth
             multiline
             minRows={3}
-            inputProps={{ maxLength: 4000 }}
+            slotProps={{ htmlInput: { maxLength: 4000 } }}
             helperText="What should students do?"
           />
 
-          <TextField
-            label="Due date"
-            type="datetime-local"
-            value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
-            fullWidth
-            InputLabelProps={{ shrink: true }}
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+            <TextField
+              label="Due date"
+              type="datetime-local"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              fullWidth
+              slotProps={{ inputLabel: { shrink: true } }}
+            />
+            <TextField
+              label="Max points"
+              type="number"
+              value={maxPoints}
+              onChange={(e) => setMaxPoints(e.target.value)}
+              slotProps={{ htmlInput: { min: 1, max: 1000, step: 1 } }}
+              sx={{ minWidth: 140 }}
+            />
+          </Stack>
+
+          <FormControlLabel
+            control={
+              <Switch
+                checked={allowResubmission}
+                onChange={(e) => setAllowResubmission(e.target.checked)}
+              />
+            }
+            label={
+              <Stack>
+                <Typography sx={{ fontWeight: 600 }} variant="body2">
+                  Allow resubmission
+                </Typography>
+                <Typography sx={{ color: "text.secondary" }} variant="caption">
+                  {allowResubmission
+                    ? "Students can upload a new file; any previous grade is cleared."
+                    : "Students get one attempt only."}
+                </Typography>
+              </Stack>
+            }
           />
 
-          <Stack direction="row" spacing={2} alignItems="center">
+          <Stack sx={{ alignItems: "center" }} direction="row" spacing={2}>
             <Button
               variant="outlined"
               component="label"
@@ -173,7 +217,7 @@ export default function CreateAssignmentDialog({
               />
             </Button>
             {file && (
-              <Typography variant="body2" color="text.secondary" noWrap>
+              <Typography sx={{ color: "text.secondary" }} variant="body2" noWrap>
                 {file.name}
               </Typography>
             )}

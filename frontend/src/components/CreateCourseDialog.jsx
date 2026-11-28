@@ -107,7 +107,7 @@ export default function CreateCourseDialog({ open, onClose, onCreate }) {
             onChange={(e) => setTitle(e.target.value)}
             fullWidth
             autoFocus
-            inputProps={{ maxLength: 120 }}
+            slotProps={{ htmlInput: { maxLength: 120 } }}
           />
           <TextField
             label="Description"
@@ -116,7 +116,7 @@ export default function CreateCourseDialog({ open, onClose, onCreate }) {
             fullWidth
             multiline
             minRows={3}
-            inputProps={{ maxLength: 2000 }}
+            slotProps={{ htmlInput: { maxLength: 2000 } }}
             helperText="What will students learn?"
           />
           <TextField
@@ -142,10 +142,10 @@ export default function CreateCourseDialog({ open, onClose, onCreate }) {
           </TextField>
 
           <Box>
-            <Typography variant="overline" color="text.secondary">
+            <Typography sx={{ color: "text.secondary" }} variant="overline">
               Course thumbnail (optional)
             </Typography>
-            <Stack direction="row" spacing={2} alignItems="center" sx={{ mt: 1 }}>
+            <Stack direction="row" spacing={2} sx={{ alignItems: "center", mt: 1 }}>
               <Avatar
                 src={thumbnailPreview}
                 variant="rounded"
@@ -186,9 +186,7 @@ export default function CreateCourseDialog({ open, onClose, onCreate }) {
             </Stack>
             <Typography
               variant="caption"
-              color="text.secondary"
-              display="block"
-              sx={{ mt: 1 }}
+              sx={{ color: "text.secondary", display: "block", mt: 1 }}
             >
               JPEG, PNG, or WebP. Max 3 MB.
             </Typography>

@@ -148,7 +148,7 @@ export default function CreateLiveSessionDialog({ open, onClose, onCreate }) {
             onChange={(e) => setTitle(e.target.value)}
             fullWidth
             autoFocus
-            inputProps={{ maxLength: 120 }}
+            slotProps={{ htmlInput: { maxLength: 120 } }}
             placeholder="e.g. Lecture 3 — Functions"
           />
 
@@ -159,7 +159,7 @@ export default function CreateLiveSessionDialog({ open, onClose, onCreate }) {
             fullWidth
             multiline
             minRows={2}
-            inputProps={{ maxLength: 2000 }}
+            slotProps={{ htmlInput: { maxLength: 2000 } }}
           />
 
           <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
@@ -169,8 +169,7 @@ export default function CreateLiveSessionDialog({ open, onClose, onCreate }) {
               value={startTime}
               onChange={(e) => setStartTime(e.target.value)}
               fullWidth
-              InputLabelProps={{ shrink: true }}
-              inputProps={{ min: minAllowedStart() }}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: minAllowedStart() } }}
               helperText={
                 previewText
                   ? `📅 ${previewText} (your local time)`
@@ -198,17 +197,17 @@ export default function CreateLiveSessionDialog({ open, onClose, onCreate }) {
             onChange={(e) => setMeetingUrl(e.target.value)}
             fullWidth
             placeholder="https://us02web.zoom.us/j/123..."
-            InputProps={{
+            slotProps={{ input: {
               startAdornment: (
                 <InputAdornment position="start">
                   <LinkRoundedIcon fontSize="small" color="action" />
                 </InputAdornment>
               ),
-            }}
+            } }}
             helperText="Paste a Zoom, Google Meet, Teams or any video-call link."
           />
 
-          <Typography variant="caption" color="text.secondary">
+          <Typography sx={{ color: "text.secondary" }} variant="caption">
             All enrolled students will get a notification when you save.
           </Typography>
         </Stack>

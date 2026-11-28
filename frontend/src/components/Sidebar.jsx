@@ -4,24 +4,77 @@
  * Props:
  *  - mobileOpen (bool): controls the temporary drawer on small screens
  *  - onMobileClose (): close the temporary drawer
+ *
+ * Structure: brand → role-filtered navigation → signed-in user card.
  */
 
-import {
-  Box,
-  Divider,
-  Drawer,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  Toolbar,
-  Typography,
-} from "@mui/material";
-import { NavLink, useLocation } from "react-router-dom";
+import { Avatar, Box, ButtonBase, Drawer, Stack, Typography } from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import { Link as RouterLink, NavLink, useLocation } from "react-router-dom";
+import UnfoldMoreRoundedIcon from "@mui/icons-material/UnfoldMoreRounded";
 
 import { useAuth } from "../auth/AuthContext";
 import { NAV_ITEMS, SIDEBAR_WIDTH } from "../config/navigation";
+import { initials } from "../utils/time";
+import { Brand } from "./ui";
+
+function NavItem({ item, active, onClick }) {
+  const { Icon } = item;
+  return (
+    <ButtonBase
+      component={NavLink}
+      to={item.to}
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      sx={{
+        width: "100%",
+        justifyContent: "flex-start",
+        gap: 1.5,
+        px: 1.5,
+        height: 40,
+        borderRadius: 2,
+        position: "relative",
+        fontFamily: "inherit",
+        fontSize: "0.875rem",
+        fontWeight: active ? 600 : 500,
+        color: active ? "text.primary" : "text.secondary",
+        bgcolor: active ? "background.paper" : "transparent",
+        boxShadow: (t) =>
+          active
+            ? `0 0 0 1px ${t.palette.divider}, 0 1px 2px rgba(30,34,28,.05)`
+            : "none",
+        transition: "background-color .15s, color .15s, box-shadow .15s",
+        "& .nav-icon": {
+          fontSize: 19,
+          color: active ? "primary.main" : "inherit",
+          transition: "color .15s, transform .2s",
+        },
+        "&:hover": {
+          color: "text.primary",
+          bgcolor: active ? "background.paper" : "action.hover",
+        },
+        "&:hover .nav-icon": { transform: active ? "none" : "translateX(1px)" },
+        "&.Mui-focusVisible": {
+          boxShadow: (t) => `0 0 0 3px ${alpha(t.palette.primary.main, 0.3)}`,
+        },
+      }}
+    >
+      <Icon className="nav-icon" />
+      {item.label}
+    </ButtonBase>
+  );
+}
+
+function SectionLabel({ children }) {
+  return (
+    <Typography
+      variant="overline"
+      sx={{ display: "block", px: 1.5, mt: 3, mb: 0.75, color: "text.disabled" }}
+    >
+      {children}
+    </Typography>
+  );
+}
 
 function DrawerContent({ onItemClick }) {
   const { user } = useAuth();
@@ -37,86 +90,105 @@ function DrawerContent({ onItemClick }) {
     return acc;
   }, {});
 
+  const isActive = (item) => location.pathname.startsWith(item.to);
+
   return (
-    <>
-      <Toolbar />
-      <Box sx={{ overflow: "auto", py: 1 }}>
-        <List>
+    <Stack sx={{ height: "100%" }}>
+      <Box
+        component={RouterLink}
+        to="/home"
+        onClick={onItemClick}
+        sx={{
+          height: 64,
+          px: 2.75,
+          display: "flex",
+          alignItems: "center",
+          flexShrink: 0,
+          textDecoration: "none",
+        }}
+      >
+        <Brand size={28} />
+      </Box>
+
+      <Box component="nav" aria-label="Main" sx={{ flexGrow: 1, overflowY: "auto", px: 1.5, pb: 2 }}>
+        <SectionLabel>Workspace</SectionLabel>
+        <Stack spacing={0.25}>
           {mainItems.map((item) => (
-            <NavItem
-              key={item.to}
-              item={item}
-              active={location.pathname.startsWith(item.to)}
-              onClick={onItemClick}
-            />
+            <NavItem key={item.to} item={item} active={isActive(item)} onClick={onItemClick} />
           ))}
-        </List>
+        </Stack>
+
         {Object.entries(sections).map(([sectionName, items]) => (
           <Box key={sectionName}>
-            <Divider sx={{ my: 1 }} />
-            <Typography
-              variant="overline"
-              sx={{ px: 3, color: "text.secondary", fontWeight: 600 }}
-            >
-              {sectionName}
-            </Typography>
-            <List>
+            <SectionLabel>{sectionName}</SectionLabel>
+            <Stack spacing={0.25}>
               {items.map((item) => (
-                <NavItem
-                  key={item.to}
-                  item={item}
-                  active={location.pathname.startsWith(item.to)}
-                  onClick={onItemClick}
-                />
+                <NavItem key={item.to} item={item} active={isActive(item)} onClick={onItemClick} />
               ))}
-            </List>
+            </Stack>
           </Box>
         ))}
       </Box>
-    </>
+
+      {/* Signed-in user → profile */}
+      <Box sx={{ p: 1.5, borderTop: 1, borderColor: "divider" }}>
+        <ButtonBase
+          component={RouterLink}
+          to="/profile"
+          onClick={onItemClick}
+          sx={{
+            width: "100%",
+            justifyContent: "flex-start",
+            textAlign: "left",
+            gap: 1.25,
+            p: 1,
+            borderRadius: 2,
+            fontFamily: "inherit",
+            transition: "background-color .15s",
+            "&:hover": { bgcolor: "action.hover" },
+          }}
+        >
+          <Avatar
+            sx={{
+              width: 34,
+              height: 34,
+              fontSize: "0.75rem",
+              bgcolor: "primary.main",
+              color: "primary.contrastText",
+            }}
+          >
+            {initials(user.name)}
+          </Avatar>
+          <Box sx={{ minWidth: 0, flexGrow: 1 }}>
+            <Typography variant="subtitle2" noWrap sx={{ lineHeight: 1.3 }}>
+              {user.name}
+            </Typography>
+            <Typography
+              variant="caption"
+              noWrap
+              sx={{ color: "text.secondary", display: "block", textTransform: "capitalize", lineHeight: 1.3 }}
+            >
+              {user.role}
+            </Typography>
+          </Box>
+          <UnfoldMoreRoundedIcon sx={{ fontSize: 16, color: "text.disabled" }} />
+        </ButtonBase>
+      </Box>
+    </Stack>
   );
 }
 
-function NavItem({ item, active, onClick }) {
-  const { Icon } = item;
-  return (
-    <ListItem disablePadding sx={{ px: 1.5 }}>
-      <ListItemButton
-        component={NavLink}
-        to={item.to}
-        onClick={onClick}
-        sx={{
-          borderRadius: 2,
-          mb: 0.5,
-          ...(active && {
-            bgcolor: "primary.main",
-            color: "primary.contrastText",
-            "&:hover": { bgcolor: "primary.dark" },
-            "& .MuiListItemIcon-root": { color: "primary.contrastText" },
-          }),
-        }}
-      >
-        <ListItemIcon sx={{ minWidth: 40 }}>
-          <Icon />
-        </ListItemIcon>
-        <ListItemText
-          primary={item.label}
-          primaryTypographyProps={{ fontWeight: active ? 600 : 500 }}
-        />
-      </ListItemButton>
-    </ListItem>
-  );
-}
+const paperSx = {
+  width: SIDEBAR_WIDTH,
+  boxSizing: "border-box",
+  bgcolor: "background.default",
+  borderRight: 1,
+  borderColor: "divider",
+};
 
 export default function Sidebar({ mobileOpen = false, onMobileClose }) {
   return (
-    <Box
-      component="nav"
-      sx={{
-        width: { md: SIDEBAR_WIDTH },
-        flexShrink: { md: 0 },
-      }}
-    >
+    <Box component="aside" sx={{ width: { md: SIDEBAR_WIDTH }, flexShrink: { md: 0 } }}>
       {/* Mobile drawer (temporary) */}
       <Drawer
         variant="temporary"
@@ -125,11 +197,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         ModalProps={{ keepMounted: true }}
         sx={{
           display: { xs: "block", md: "none" },
-          "& .MuiDrawer-paper": {
-            width: SIDEBAR_WIDTH,
-            boxSizing: "border-box",
-            bgcolor: "background.paper",
-          },
+          "& .MuiDrawer-paper": { ...paperSx, width: Math.min(SIDEBAR_WIDTH + 24, 300) },
         }}
       >
         <DrawerContent onItemClick={onMobileClose} />
@@ -141,13 +209,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }) {
         open
         sx={{
           display: { xs: "none", md: "block" },
-          "& .MuiDrawer-paper": {
-            width: SIDEBAR_WIDTH,
-            boxSizing: "border-box",
-            borderRight: 1,
-            borderColor: "divider",
-            bgcolor: "background.paper",
-          },
+          "& .MuiDrawer-paper": paperSx,
         }}
       >
         <DrawerContent />

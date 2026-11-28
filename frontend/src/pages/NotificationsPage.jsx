@@ -16,7 +16,6 @@ import {
   Alert,
   Box,
   Button,
-  CircularProgress,
   Divider,
   IconButton,
   List,
@@ -37,12 +36,17 @@ import CampaignRoundedIcon from "@mui/icons-material/CampaignRounded";
 import NotificationsRoundedIcon from "@mui/icons-material/NotificationsRounded";
 import DoneAllRoundedIcon from "@mui/icons-material/DoneAllRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
+import GradingRoundedIcon from "@mui/icons-material/GradingRounded";
+import QuizRoundedIcon from "@mui/icons-material/QuizRounded";
+import ForumRoundedIcon from "@mui/icons-material/ForumRounded";
+import ChatBubbleRoundedIcon from "@mui/icons-material/ChatBubbleRounded";
 
 import {
   listMyNotifications,
   markAllNotificationsRead,
   markNotificationRead,
 } from "../api/notifications";
+import { PageSkeleton } from "../components/ui";
 
 const TYPE_META = {
   new_material: {
@@ -64,6 +68,26 @@ const TYPE_META = {
     Icon: CampaignRoundedIcon,
     color: "info.main",
     label: "Announcement",
+  },
+  grade_posted: {
+    Icon: GradingRoundedIcon,
+    color: "success.main",
+    label: "Grade",
+  },
+  new_quiz: {
+    Icon: QuizRoundedIcon,
+    color: "secondary.main",
+    label: "Quiz",
+  },
+  forum_thread: {
+    Icon: ForumRoundedIcon,
+    color: "primary.main",
+    label: "Discussion",
+  },
+  forum_reply: {
+    Icon: ChatBubbleRoundedIcon,
+    color: "info.main",
+    label: "Reply",
   },
 };
 
@@ -140,16 +164,17 @@ export default function NotificationsPage() {
 
   function handleOpen(notification) {
     handleMarkOne(notification);
-    if (notification.course_id) {
+    // Prefer the exact page (e.g. a forum thread), fall back to the course.
+    if (notification.link) {
+      navigate(notification.link);
+    } else if (notification.course_id) {
       navigate(`/courses/${notification.course_id}`);
     }
   }
 
   if (loading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
-        <CircularProgress />
-      </Box>
+      <PageSkeleton variant="list" />
     );
   }
 
@@ -157,9 +182,7 @@ export default function NotificationsPage() {
     <Box>
       <Stack
         direction="row"
-        alignItems="center"
-        justifyContent="space-between"
-        sx={{ mb: 1 }}
+        sx={{ alignItems: "center", justifyContent: "space-between", mb: 1 }}
       >
         <Typography variant="h4">Notifications</Typography>
         {unreadCount > 0 && (
@@ -172,7 +195,7 @@ export default function NotificationsPage() {
           </Button>
         )}
       </Stack>
-      <Typography color="text.secondary" sx={{ mb: 3 }}>
+      <Typography sx={{ color: "text.secondary", mb: 3 }}>
         {unreadCount > 0
           ? `${unreadCount} unread`
           : "You're all caught up."}
@@ -185,14 +208,14 @@ export default function NotificationsPage() {
       )}
 
       {notifications.length === 0 ? (
-        <Paper sx={{ p: 6, textAlign: "center" }}>
+        <Paper sx={{ p: { xs: 4, sm: 6 }, textAlign: "center" }}>
           <NotificationsRoundedIcon
             sx={{ fontSize: 56, color: "text.disabled" }}
           />
           <Typography variant="body1" sx={{ mt: 1 }}>
             No notifications yet.
           </Typography>
-          <Typography variant="body2" color="text.secondary">
+          <Typography sx={{ color: "text.secondary" }} variant="body2">
             You'll see new materials and announcements here.
           </Typography>
         </Paper>
@@ -238,26 +261,23 @@ export default function NotificationsPage() {
                       </ListItemIcon>
                       <ListItemText
                         primary={
-                          <Typography
+                          <Typography sx={{ fontWeight: isUnread ? 600 : 400 }}
                             variant="body1"
-                            fontWeight={isUnread ? 600 : 400}
                           >
                             {n.message}
                           </Typography>
                         }
                         secondary={
                           <Stack direction="row" spacing={1.5} sx={{ mt: 0.5 }}>
-                            <Typography
+                            <Typography sx={{ color: "text.secondary" }}
                               component="span"
                               variant="caption"
-                              color="text.secondary"
                             >
                               {meta.label}
                             </Typography>
-                            <Typography
+                            <Typography sx={{ color: "text.secondary" }}
                               component="span"
                               variant="caption"
-                              color="text.secondary"
                             >
                               · {relativeTime(n.created_at)}
                             </Typography>

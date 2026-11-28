@@ -18,8 +18,12 @@ class AnnouncementCreate(BaseModel):
 class NotificationResponse(BaseModel):
     id: str
     user_id: str
-    type: Literal["new_material", "new_assignment", "new_lecture", "announcement"]
+    type: Literal[
+        "new_material", "new_assignment", "new_lecture", "announcement",
+        "grade_posted", "new_quiz", "forum_thread", "forum_reply",
+    ]
     message: str
     course_id: Optional[str] = None
+    link: Optional[str] = None  # frontend path to open on click (optional)
     is_read: bool
     created_at: datetime

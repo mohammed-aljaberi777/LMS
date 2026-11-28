@@ -67,7 +67,7 @@ export default function SubmitAssignmentDialog({
       </DialogTitle>
       <DialogContent dividers>
         <Stack spacing={2.5} sx={{ pt: 1 }}>
-          <Typography variant="body2" color="text.secondary">
+          <Typography sx={{ color: "text.secondary" }} variant="body2">
             For: <strong>{assignmentTitle}</strong>
           </Typography>
 
@@ -95,7 +95,7 @@ export default function SubmitAssignmentDialog({
             />
           </Button>
 
-          <Typography variant="caption" color="text.secondary">
+          <Typography sx={{ color: "text.secondary" }} variant="caption">
             Allowed: PDF, Word, PowerPoint, Excel, ZIP. Max 10 MB.
           </Typography>
         </Stack>

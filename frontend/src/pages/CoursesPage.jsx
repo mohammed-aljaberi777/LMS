@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
+  Button,
   Chip,
   CircularProgress,
   InputAdornment,
@@ -28,6 +29,7 @@ import {
 } from "../api/enrollments";
 import { listCategories } from "../api/categories";
 import CourseCard from "../components/CourseCard";
+import { EmptyState, PageHeader, PageSkeleton, cardGrid } from "../components/ui";
 
 const ALL = "__all__";
 
@@ -136,74 +138,80 @@ export default function CoursesPage() {
 
   if (loading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
-        <CircularProgress />
-      </Box>
+      <PageSkeleton variant="cards" />
     );
   }
 
   return (
     <Box>
-      <Typography variant="h4" gutterBottom>
-        Courses
-      </Typography>
-      <Typography color="text.secondary" sx={{ mb: 3 }}>
-        Browse all available courses. Enrol to access materials and assignments.
-      </Typography>
-
-      {/* ---------- Search bar ---------- */}
-      <TextField
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by title or description…"
-        fullWidth
-        size="small"
-        sx={{ mb: 2, maxWidth: 480 }}
-        InputProps={{
-          startAdornment: (
-            <InputAdornment position="start">
-              <SearchRoundedIcon color="action" />
-            </InputAdornment>
-          ),
-          endAdornment: refetching ? (
-            <InputAdornment position="end">
-              <CircularProgress size={18} />
-            </InputAdornment>
-          ) : null,
-        }}
+      <PageHeader
+        title="Courses"
+        description="Browse everything on offer. Enrol to unlock materials, assignments and discussion."
       />
 
-      {/* ---------- Category filter chips ---------- */}
-      {categories.length > 0 && (
-        <Stack
-          direction="row"
-          spacing={1}
-          sx={{
-            mb: 3,
-            flexWrap: "wrap",
-            gap: 1,
-            "& > *": { mb: 0 },
+      {/* ---------- Search + category filters ---------- */}
+      <Stack
+        direction={{ xs: "column", md: "row" }}
+        spacing={2}
+        sx={{ alignItems: { md: "center" }, mb: 3 }}
+      >
+        <TextField
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by title or description…"
+          size="small"
+          sx={{ width: { xs: "100%", md: 320 }, flexShrink: 0 }}
+          slotProps={{
+            htmlInput: { "aria-label": "Search courses" },
+            input: {
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchRoundedIcon sx={{ fontSize: 19, color: "text.disabled" }} />
+                </InputAdornment>
+              ),
+              endAdornment: refetching ? (
+                <InputAdornment position="end">
+                  <CircularProgress size={16} />
+                </InputAdornment>
+              ) : null,
+            },
           }}
-        >
-          <Chip
-            label="All"
-            color={activeCategory === ALL ? "primary" : "default"}
-            variant={activeCategory === ALL ? "filled" : "outlined"}
-            onClick={() => setActiveCategory(ALL)}
-            sx={{ fontWeight: 600 }}
-          />
-          {categories.map((c) => (
+        />
+
+        {categories.length > 0 && (
+          <Stack
+            direction="row"
+            spacing={0.75}
+            sx={{
+              overflowX: "auto",
+              py: 0.5,
+              mx: { xs: -2, sm: 0 },
+              px: { xs: 2, sm: 0 },
+              scrollbarWidth: "none",
+              "&::-webkit-scrollbar": { display: "none" },
+              "& > *": { flexShrink: 0 },
+            }}
+          >
             <Chip
-              key={c.id}
-              label={c.name}
-              color={activeCategory === c.name ? "primary" : "default"}
-              variant={activeCategory === c.name ? "filled" : "outlined"}
-              onClick={() => setActiveCategory(c.name)}
-              sx={{ fontWeight: 500 }}
+              label="All"
+              color={activeCategory === ALL ? "primary" : "default"}
+              variant={activeCategory === ALL ? "filled" : "outlined"}
+              onClick={() => setActiveCategory(ALL)}
+              sx={{ fontWeight: 600, height: 30, px: 0.5 }}
             />
-          ))}
-        </Stack>
-      )}
+            {categories.map((c) => (
+              <Chip
+                key={c.id}
+                label={c.name}
+                color={activeCategory === c.name ? "primary" : "default"}
+                variant={activeCategory === c.name ? "filled" : "outlined"}
+                onClick={() => setActiveCategory(c.name)}
+                sx={{ fontWeight: activeCategory === c.name ? 600 : 500, height: 30, px: 0.5 }}
+              />
+            ))}
+          </Stack>
+        )}
+      </Stack>
 
       {error && (
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -212,42 +220,54 @@ export default function CoursesPage() {
       )}
 
       {courses.length === 0 ? (
-        <Paper sx={{ p: 6, textAlign: "center" }} variant="outlined">
-          <SchoolRoundedIcon sx={{ fontSize: 56, color: "text.disabled" }} />
-          <Typography variant="body1" sx={{ mt: 1 }}>
-            {hasFilters
-              ? "No courses match your filters."
-              : "No courses available yet."}
-          </Typography>
-          {hasFilters && (
-            <Typography variant="body2" color="text.secondary">
-              Try a different search or category.
-            </Typography>
-          )}
+        <Paper>
+          <EmptyState
+            icon={hasFilters ? SearchRoundedIcon : SchoolRoundedIcon}
+            title={hasFilters ? "No courses match your filters" : "No courses available yet"}
+            description={
+              hasFilters
+                ? "Try a different search term or category."
+                : "Check back soon — new courses will appear here."
+            }
+            action={
+              hasFilters && (
+                <Button
+                  variant="outlined"
+                  onClick={() => {
+                    setSearch("");
+                    setActiveCategory(ALL);
+                  }}
+                >
+                  Clear filters
+                </Button>
+              )
+            }
+          />
         </Paper>
       ) : (
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "1fr",
-              sm: "1fr 1fr",
-              md: "1fr 1fr 1fr",
-            },
-            gap: 3,
-          }}
-        >
-          {courses.map((course) => (
-            <CourseCard
-              key={course.id}
-              course={course}
-              isEnrolled={enrolledIds.has(course.id)}
-              isOwner={course.instructor_id === user?.id}
-              onEnroll={() => handleEnroll(course.id)}
-              enrolling={enrollingId === course.id}
-            />
-          ))}
-        </Box>
+        <>
+          <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mb: 1.5 }}>
+            {courses.length} course{courses.length === 1 ? "" : "s"}
+          </Typography>
+          <Box
+            sx={{
+              ...cardGrid,
+              opacity: refetching ? 0.6 : 1,
+              transition: "opacity .2s",
+            }}
+          >
+            {courses.map((course) => (
+              <CourseCard
+                key={course.id}
+                course={course}
+                isEnrolled={enrolledIds.has(course.id)}
+                isOwner={course.instructor_id === user?.id}
+                onEnroll={() => handleEnroll(course.id)}
+                enrolling={enrollingId === course.id}
+              />
+            ))}
+          </Box>
+        </>
       )}
 
       <Snackbar

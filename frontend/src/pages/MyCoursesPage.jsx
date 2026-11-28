@@ -4,15 +4,13 @@
  */
 
 import { useEffect, useState } from "react";
-import {
-  Alert,
-  Box,
-  CircularProgress,
-  Typography,
-} from "@mui/material";
+import { Link as RouterLink } from "react-router-dom";
+import { Alert, Box, Button, Paper } from "@mui/material";
+import MenuBookRoundedIcon from "@mui/icons-material/MenuBookRounded";
 
 import { listMyEnrolledCourses } from "../api/enrollments";
 import CourseCard from "../components/CourseCard";
+import { EmptyState, PageHeader, PageSkeleton, cardGrid } from "../components/ui";
 
 export default function MyCoursesPage() {
   const [courses, setCourses] = useState([]);
@@ -30,20 +28,21 @@ export default function MyCoursesPage() {
 
   if (loading) {
     return (
-      <Box sx={{ display: "flex", justifyContent: "center", mt: 8 }}>
-        <CircularProgress />
-      </Box>
+      <PageSkeleton variant="cards" />
     );
   }
 
   return (
     <Box>
-      <Typography variant="h4" gutterBottom>
-        My Learning
-      </Typography>
-      <Typography color="text.secondary" sx={{ mb: 3 }}>
-        Courses you're enrolled in.
-      </Typography>
+      <PageHeader
+        title="My Learning"
+        description="Courses you're enrolled in."
+        actions={
+          <Button component={RouterLink} to="/courses" variant="outlined">
+            Browse courses
+          </Button>
+        }
+      />
 
       {error && (
         <Alert severity="error" sx={{ mb: 2 }}>
@@ -52,22 +51,20 @@ export default function MyCoursesPage() {
       )}
 
       {courses.length === 0 ? (
-        <Typography color="text.secondary">
-          You're not enrolled in any courses yet. Browse the{" "}
-          <strong>Courses</strong> page to find one.
-        </Typography>
+        <Paper>
+          <EmptyState
+            icon={MenuBookRoundedIcon}
+            title="You're not enrolled in any courses yet"
+            description="Find a course in the catalogue and enrol to see it here."
+            action={
+              <Button component={RouterLink} to="/courses" variant="contained">
+                Browse courses
+              </Button>
+            }
+          />
+        </Paper>
       ) : (
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: {
-              xs: "1fr",
-              sm: "1fr 1fr",
-              md: "1fr 1fr 1fr",
-            },
-            gap: 3,
-          }}
-        >
+        <Box sx={cardGrid}>
           {courses.map((course) => (
             <CourseCard key={course.id} course={course} isEnrolled />
           ))}

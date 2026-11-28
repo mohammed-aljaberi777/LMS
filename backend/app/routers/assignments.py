@@ -63,6 +63,8 @@ def _assignment_to_response(a: dict[str, Any]) -> AssignmentResponse:
         title=a["title"],
         instructions=a.get("instructions"),
         due_date=a["due_date"],
+        max_points=a.get("max_points", 100),
+        allow_resubmission=a.get("allow_resubmission", True),
         file_path=a.get("file_path"),
         original_filename=a.get("original_filename"),
         mime_type=a.get("mime_type"),
@@ -141,6 +143,8 @@ async def create_assignment(
     due_date: Annotated[str, Form()],
     instructor: Annotated[dict[str, Any], Depends(require_instructor)],
     instructions: Annotated[Optional[str], Form()] = None,
+    max_points: Annotated[int, Form()] = 100,
+    allow_resubmission: Annotated[bool, Form()] = True,
     file: Annotated[Optional[UploadFile], File()] = None,
 ) -> AssignmentResponse:
     """
@@ -172,6 +176,13 @@ async def create_assignment(
 
     # Due date.
     due_dt = _parse_due_date(due_date)
+
+    # Grading settings.
+    if not (1 <= max_points <= 1000):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="max_points must be between 1 and 1000.",
+        )
 
     # Optional file attachment.
     stored_file_path: Optional[str] = None
@@ -221,6 +232,8 @@ async def create_assignment(
         "title": title_clean,
         "instructions": instructions_clean,
         "due_date": due_dt,
+        "max_points": max_points,
+        "allow_resubmission": allow_resubmission,
         "file_path": stored_file_path,
         "original_filename": stored_orig_name,
         "mime_type": stored_mime,
@@ -318,6 +331,12 @@ async def update_assignment(
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         update_fields["due_date"] = dt
+
+    if payload.max_points is not None:
+        update_fields["max_points"] = payload.max_points
+
+    if payload.allow_resubmission is not None:
+        update_fields["allow_resubmission"] = payload.allow_resubmission
 
     if update_fields:
         await assignments_collection.update_one(

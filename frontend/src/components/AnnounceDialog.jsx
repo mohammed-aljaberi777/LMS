@@ -69,7 +69,7 @@ export default function AnnounceDialog({
         </Box>
       </DialogTitle>
       <DialogContent dividers>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        <Typography variant="body2" sx={{ color: "text.secondary", mb: 2 }}>
           Everyone enrolled in <strong>{courseTitle}</strong> will receive
           this as a notification.
         </Typography>
@@ -88,7 +88,7 @@ export default function AnnounceDialog({
           autoFocus
           multiline
           minRows={4}
-          inputProps={{ maxLength: MAX_LENGTH }}
+          slotProps={{ htmlInput: { maxLength: MAX_LENGTH } }}
           placeholder="Tomorrow we have a quiz on chapters 1–3. Bring your textbook!"
           helperText={`${message.length} / ${MAX_LENGTH}`}
         />

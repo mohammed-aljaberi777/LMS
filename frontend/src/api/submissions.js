@@ -20,6 +20,15 @@ export async function listAssignmentSubmissions(assignmentId) {
   return data;
 }
 
+/** Instructor grades a submission. payload: { grade: number, feedback?: string } */
+export async function gradeSubmission(submissionId, { grade, feedback }) {
+  const { data } = await api.patch(`/submissions/${submissionId}/grade`, {
+    grade,
+    feedback: feedback || null,
+  });
+  return data;
+}
+
 export async function getMySubmission(assignmentId) {
   const { data } = await api.get(
     `/assignments/${assignmentId}/submissions/mine`,

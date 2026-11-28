@@ -33,6 +33,16 @@ import NotificationsPage from "./pages/NotificationsPage";
 import ProfilePage from "./pages/ProfilePage";
 import AdminUsersPage from "./pages/AdminUsersPage";
 import AdminCategoriesPage from "./pages/AdminCategoriesPage";
+import TakeQuizPage from "./pages/TakeQuizPage";
+import QuizResultsPage from "./pages/QuizResultsPage";
+import CourseForumPage from "./pages/CourseForumPage";
+import ThreadPage from "./pages/ThreadPage";
+import AdminGradingScalePage from "./pages/AdminGradingScalePage";
+import GradesPage from "./pages/GradesPage";
+import GradebookPage from "./pages/GradebookPage";
+import MyCourseGradesPage from "./pages/MyCourseGradesPage";
+import AdminGradeCorrectionsPage from "./pages/AdminGradeCorrectionsPage";
+import AdminCourseGradesPage from "./pages/AdminCourseGradesPage";
 
 export default function App() {
   return (
@@ -58,10 +68,20 @@ export default function App() {
           <Route path="/teaching" element={<TeachingPage />} />
           <Route path="/assignments" element={<AssignmentsPage />} />
           <Route path="/assignments/:assignmentId" element={<AssignmentDetailPage />} />
+          <Route path="/quizzes/:quizId/take" element={<TakeQuizPage />} />
+          <Route path="/quizzes/:quizId/results" element={<QuizResultsPage />} />
+          <Route path="/courses/:courseId/forum" element={<CourseForumPage />} />
+          <Route path="/forum/threads/:threadId" element={<ThreadPage />} />
+          <Route path="/grades" element={<GradesPage />} />
+          <Route path="/courses/:courseId/grades" element={<GradebookPage />} />
+          <Route path="/my-grades/:courseId" element={<MyCourseGradesPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/admin/users" element={<AdminUsersPage />} />
           <Route path="/admin/categories" element={<AdminCategoriesPage />} />
+          <Route path="/admin/grading-scale" element={<AdminGradingScalePage />} />
+          <Route path="/admin/grade-corrections" element={<AdminGradeCorrectionsPage />} />
+          <Route path="/admin/grade-corrections/:courseId" element={<AdminCourseGradesPage />} />
         </Route>
 
         {/* Fallback */}
