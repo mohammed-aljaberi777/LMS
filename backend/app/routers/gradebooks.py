@@ -15,6 +15,9 @@ Step 6 — student view (only THEIR OWN marks, only what the teacher has shown):
   GET /me/grades                       -> one card per enrolled course
   GET /courses/{course_id}/gradebook/mine -> my items + official result (after publishing)
 
+Step 10 — analytics:
+  GET /courses/{course_id}/gradebook/analytics -> owner or admin: class statistics + at-risk students
+
 Step 7 — admin corrections (the ONLY way to change a published result):
   GET   /admin/gradebooks                                   -> published gradebooks
   PATCH /admin/gradebooks/{course_id}/students/{student_id} -> correct one student (reason required, logged)
@@ -51,7 +54,10 @@ from app.database import (
 )
 from app.models.grading import (
     AdminGradebookSummary,
+    AnalyticsResponse,
+    AtRiskStudent,
     CellOut,
+    ComponentStats,
     ComponentOut,
     CorrectionRequest,
     ComponentPublishRequest,
@@ -1301,3 +1307,130 @@ async def admin_correct_student(
 
     gradebook = await gradebooks_collection.find_one({"_id": gradebook["_id"]})
     return await _build_gradebook(course, gradebook, admin)
+
+
+
+# ============================================================
+# Step 10 — Teacher analytics
+# ============================================================
+
+@router.get(
+    "/courses/{course_id}/gradebook/analytics",
+    response_model=AnalyticsResponse,
+    summary="Class statistics for the teacher (owner or admin)",
+)
+async def gradebook_analytics(
+    course_id: str,
+    user: Annotated[dict[str, Any], Depends(require_instructor)],
+) -> AnalyticsResponse:
+    """
+    Works during the term AND after publishing:
+      - each student's percentage = their final result, or their result "so far"
+        when some marks are still missing (flagged as partial);
+      - Incomplete (I) students are left out of the statistics.
+    """
+    course = await _get_course_or_404(_oid(course_id, "course id"))
+    if not (_is_owner(course, user) or user["role"] == "admin"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the instructor who teaches this course can see its analytics.")
+    gradebook = await gradebooks_collection.find_one({"course_id": course["_id"]})
+    if gradebook is None or not gradebook.get("components"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Set up the grading configuration first.")
+
+    book = await _build_gradebook(course, gradebook, user)
+    pass_mark = book.pass_mark
+    comps = book.components
+    students = [s for s in book.students if not s.late_enrollment]
+    active = [s for s in students if not s.incomplete]
+
+    # ---- per-student percentage + at-risk ----
+    percents: list[float] = []
+    partial = 0
+    at_risk: list[AtRiskStudent] = []
+    for s in active:
+        r = s.result
+        pct = r.final_percent if r.complete else r.current_percent
+        if pct is None:
+            continue
+        percents.append(pct)
+        is_partial = not r.complete
+        partial += is_partial
+
+        reachable = None
+        if is_partial:
+            counted = sum(c.weight for c in comps if not s.cells[c.id].excused)
+            missing_w = sum(c.weight for c in comps if not s.cells[c.id].excused and s.cells[c.id].value is None)
+            reachable = round(r.earned_points + (missing_w / counted * 100 if counted else 0), 2)
+        if pct < pass_mark:
+            at_risk.append(AtRiskStudent(
+                student_id=s.student_id, name=s.name, email=s.email, percent=pct, is_partial=is_partial,
+                max_reachable=reachable,
+                cannot_pass=(reachable is not None and reachable < pass_mark) or not is_partial,
+            ))
+    at_risk.sort(key=lambda a: a.percent if a.percent is not None else 0)
+
+    n = len(percents)
+    ordered = sorted(percents)
+    median = None
+    if n:
+        median = ordered[n // 2] if n % 2 else (ordered[n // 2 - 1] + ordered[n // 2]) / 2
+    passed = sum(p >= pass_mark for p in percents)
+
+    # ---- letter distribution (scale order, highest first) ----
+    scale = sorted(book.scale, key=lambda e: e.min_percent, reverse=True)
+    counts: dict[str, int] = {e.letter: 0 for e in scale}
+    for p in percents:
+        letter = letter_for(p, [e.model_dump() for e in scale])
+        if letter:
+            counts[letter] += 1
+    distribution = []
+    for i, e in enumerate(scale):
+        upper = 100 if i == 0 else scale[i - 1].min_percent
+        distribution.append({"letter": e.letter, "count": counts[e.letter], "failing": upper <= pass_mark})
+
+    # ---- histogram in 10-point buckets ----
+    buckets = [0] * 10
+    for p in percents:
+        buckets[min(int(p // 10), 9)] += 1
+    histogram = [{"range": f"{i * 10}–{i * 10 + 9 if i < 9 else 100}", "count": buckets[i]} for i in range(10)]
+
+    # ---- per assessment item ----
+    comp_stats: list[ComponentStats] = []
+    for c in comps:
+        vals, missing, excused, below = [], 0, 0, 0
+        for s in active:
+            cell = s.cells[c.id]
+            if cell.excused:
+                excused += 1
+            elif cell.value is None:
+                missing += 1
+            else:
+                vals.append(cell.value)
+                below += (cell.value / c.max_score * 100) < pass_mark
+        comp_stats.append(ComponentStats(
+            id=c.id, name=c.name, category=c.category, weight=c.weight, max_score=c.max_score,
+            average_pct=round(sum(vals) / len(vals) / c.max_score * 100, 2) if vals else None,
+            highest=max(vals) if vals else None,
+            lowest=min(vals) if vals else None,
+            graded_count=len(vals), missing_count=missing, excused_count=excused, below_pass_count=below,
+        ))
+
+    return AnalyticsResponse(
+        status=book.status,
+        pass_mark=pass_mark,
+        students_total=len(students),
+        counted_students=n,
+        partial_count=partial,
+        incomplete_count=len(students) - len(active),
+        average=round(sum(percents) / n, 2) if n else None,
+        median=round(median, 2) if median is not None else None,
+        highest=max(percents) if n else None,
+        lowest=min(percents) if n else None,
+        pass_count=passed,
+        fail_count=n - passed,
+        pass_rate=round(passed / n * 100, 1) if n else None,
+        fail_rate=round((n - passed) / n * 100, 1) if n else None,
+        letter_distribution=distribution,
+        histogram=histogram,
+        components=comp_stats,
+        at_risk=at_risk,
+    )

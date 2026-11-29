@@ -73,6 +73,12 @@ export async function getMyCourseGrades(courseId) {
   return data;
 }
 
+// ---------- Step 10: analytics ----------
+export async function getAnalytics(courseId) {
+  const { data } = await api.get(`/courses/${courseId}/gradebook/analytics`);
+  return data;
+}
+
 // ---------- Step 7: admin corrections ----------
 export async function listPublishedGradebooks() {
   const { data } = await api.get("/admin/gradebooks");

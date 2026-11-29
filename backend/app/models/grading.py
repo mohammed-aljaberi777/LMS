@@ -7,7 +7,7 @@ Step 1 — university-wide grading settings managed by the admin:
 """
 
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -401,6 +401,56 @@ class CorrectionRequest(BaseModel):
         if len(v) < 5:
             raise ValueError("Give a clear reason (at least 5 characters).")
         return v
+
+
+# ============================================================
+# Step 10 — Teacher analytics
+# ============================================================
+
+class ComponentStats(BaseModel):
+    id: str
+    name: str
+    category: Optional[str] = None
+    weight: float
+    max_score: float
+    average_pct: Optional[float] = None   # class average as % of the max score
+    highest: Optional[float] = None       # raw marks
+    lowest: Optional[float] = None
+    graded_count: int
+    missing_count: int
+    excused_count: int
+    below_pass_count: int                 # students under the pass mark on this item
+
+
+class AtRiskStudent(BaseModel):
+    student_id: str
+    name: str
+    email: str
+    percent: Optional[float] = None       # final, or "so far" when marks are missing
+    is_partial: bool
+    max_reachable: Optional[float] = None  # best possible final if remaining marks were perfect
+    cannot_pass: bool = False
+
+
+class AnalyticsResponse(BaseModel):
+    status: GradebookStatus
+    pass_mark: float
+    students_total: int
+    counted_students: int          # students with at least one mark (not Incomplete)
+    partial_count: int             # of those, how many are still missing marks
+    incomplete_count: int
+    average: Optional[float] = None
+    median: Optional[float] = None
+    highest: Optional[float] = None
+    lowest: Optional[float] = None
+    pass_count: int
+    fail_count: int
+    pass_rate: Optional[float] = None
+    fail_rate: Optional[float] = None
+    letter_distribution: list[dict[str, Any]]   # [{letter, count, failing}] in scale order
+    histogram: list[dict[str, Any]]             # [{range: "80–89", count}]
+    components: list[ComponentStats]
+    at_risk: list[AtRiskStudent]
 
 
 class GradebookSummary(BaseModel):

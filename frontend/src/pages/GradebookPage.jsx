@@ -14,16 +14,19 @@ import { Alert, Box, Chip, Paper, Stack, Tab, Tabs } from "@mui/material";
 import TuneRoundedIcon from "@mui/icons-material/TuneRounded";
 import TableChartRoundedIcon from "@mui/icons-material/TableChartRounded";
 import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
+import InsightsRoundedIcon from "@mui/icons-material/InsightsRounded";
 
 import { GRADEBOOK_STATUS, apiError, getGradebookConfig } from "../api/gradebooks";
 import { BackLink, PageHeader, PageSkeleton } from "../components/ui";
 import GradebookConfigTab from "../components/grades/GradebookConfigTab";
 import GradeEntryTab from "../components/grades/GradeEntryTab";
 import ReviewPublishTab from "../components/grades/ReviewPublishTab";
+import AnalyticsTab from "../components/grades/AnalyticsTab";
 
 const TABS = [
   { value: "config", label: "Configuration", Icon: TuneRoundedIcon },
   { value: "entry", label: "Grade Entry", Icon: TableChartRoundedIcon },
+  { value: "analytics", label: "Analytics", Icon: InsightsRoundedIcon },
   { value: "review", label: "Review & Publish", Icon: FactCheckRoundedIcon },
 ];
 
@@ -109,6 +112,9 @@ export default function GradebookPage() {
           onDirtyChange={setEntryDirty}
           onChanged={() => setVersion((v) => v + 1)}
         />
+      </Stack>
+      <Stack spacing={3} sx={{ display: tab === "analytics" ? "flex" : "none" }}>
+        <AnalyticsTab courseId={courseId} active={tab === "analytics"} version={version} />
       </Stack>
       <Stack spacing={3} sx={{ display: tab === "review" ? "flex" : "none" }}>
         <ReviewPublishTab

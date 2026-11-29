@@ -4,21 +4,26 @@
  *  - Result card: official letter + % after publishing; "pending" before; "I" if incomplete.
  *  - Breakdown: every assessment item with its weight; marks appear only for
  *    items the teacher has shown. Hidden items say so (no value is ever sent).
- *  (Phase 2 adds the Grade Simulator and "What do I need to pass?" here.)
+ *  - Tabs (before final results are published):
+ *      Breakdown · Grade Simulator (Step 8) · What do I need? (Step 9)
  */
 
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Alert, Box, Chip, LinearProgress, Paper, Stack, Typography } from "@mui/material";
+import { Alert, Box, Chip, LinearProgress, Paper, Stack, Tab, Tabs, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import LockRoundedIcon from "@mui/icons-material/LockRounded";
 import HourglassTopRoundedIcon from "@mui/icons-material/HourglassTopRounded";
 import VerifiedRoundedIcon from "@mui/icons-material/VerifiedRounded";
 import ViewListRoundedIcon from "@mui/icons-material/ViewListRounded";
 import GradingRoundedIcon from "@mui/icons-material/GradingRounded";
+import ScienceRoundedIcon from "@mui/icons-material/ScienceRounded";
+import FlagRoundedIcon from "@mui/icons-material/FlagRounded";
 
 import { apiError, getMyCourseGrades } from "../api/gradebooks";
 import { BackLink, EmptyState, PageHeader, PageSkeleton, Section } from "../components/ui";
+import GradeSimulator from "../components/grades/GradeSimulator";
+import WhatDoINeed from "../components/grades/WhatDoINeed";
 
 const fmt = (n) => (n == null ? "—" : Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
 
@@ -150,6 +155,7 @@ export default function MyCourseGradesPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [tab, setTab] = useState("breakdown");
 
   useEffect(() => {
     getMyCourseGrades(courseId)
@@ -191,6 +197,23 @@ export default function MyCourseGradesPage() {
         </Paper>
       ) : (
         <Stack spacing={3}>
+          {/* Planning tools only make sense before the official result exists. */}
+          {!data.result && (
+            <Paper variant="outlined" sx={{ px: 1 }}>
+              <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" allowScrollButtonsMobile>
+                <Tab value="breakdown" label="Breakdown" icon={<ViewListRoundedIcon fontSize="small" />} iconPosition="start" sx={{ minHeight: 52 }} />
+                <Tab value="simulator" label="Grade Simulator" icon={<ScienceRoundedIcon fontSize="small" />} iconPosition="start" sx={{ minHeight: 52 }} />
+                <Tab value="need" label="What do I need?" icon={<FlagRoundedIcon fontSize="small" />} iconPosition="start" sx={{ minHeight: 52 }} />
+              </Tabs>
+            </Paper>
+          )}
+
+          {tab === "simulator" && !data.result ? (
+            <GradeSimulator data={data} />
+          ) : tab === "need" && !data.result ? (
+            <WhatDoINeed data={data} />
+          ) : (
+          <>
           <ResultCard data={data} />
 
           {!data.result && graded.length > 0 && (
@@ -211,6 +234,8 @@ export default function MyCourseGradesPage() {
             Letter grades follow the university scale ({data.scale.map((e) => `${e.letter} ≥ ${fmt(e.min_percent)}%`).join(", ")}) ·
             pass mark {fmt(data.pass_mark)}%.
           </Typography>
+          </>
+          )}
         </Stack>
       )}
     </Box>
