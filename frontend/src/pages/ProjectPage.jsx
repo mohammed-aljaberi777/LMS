@@ -37,14 +37,21 @@ import {
   deleteProject,
   getProject,
   relativeDue,
+  setRubric,
   teamLabel,
   updateProject,
 } from "../api/projects";
 import { BackLink, PageHeader, PageSkeleton, Section } from "../components/ui";
 import ProjectFormDialog from "../components/projects/ProjectFormDialog";
+import RubricTable from "../components/projects/RubricTable";
+import RubricEditorDialog from "../components/projects/RubricEditorDialog";
+import RuleRoundedIcon from "@mui/icons-material/RuleRounded";
+import Collapse from "@mui/material/Collapse";
 import TeamTab from "../components/projects/TeamTab";
 import TopicsTab from "../components/projects/TopicsTab";
 import SubmissionsTab from "../components/projects/SubmissionsTab";
+import PeerReviewTab from "../components/projects/PeerReviewTab";
+import RateReviewRoundedIcon from "@mui/icons-material/RateReviewRounded";
 import AssignmentTurnedInRoundedIcon from "@mui/icons-material/AssignmentTurnedInRounded";
 
 const fmt = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
@@ -77,7 +84,8 @@ function InfoTile({ icon, label, value, hint }) {
   );
 }
 
-function Timeline({ milestones }) {
+function Timeline({ milestones, canManage, onEditRubric }) {
+  const [openRubric, setOpenRubric] = useState(null);
   const now = Date.now();
   const nextIdx = milestones.findIndex((m) => new Date(m.due_date).getTime() > now);
   return (
@@ -112,6 +120,19 @@ function Timeline({ milestones }) {
               {m.description && (
                 <Typography variant="body2" sx={{ color: "text.secondary", mt: 0.5, whiteSpace: "pre-wrap" }}>{m.description}</Typography>
               )}
+              <Stack direction="row" spacing={1} sx={{ mt: 0.75 }}>
+                {m.rubric?.length > 0 && (
+                  <Button size="small" startIcon={<RuleRoundedIcon />} onClick={() => setOpenRubric(openRubric === m.id ? null : m.id)}>
+                    {openRubric === m.id ? "Hide rubric" : `View rubric (${m.rubric.length} criteria)`}
+                  </Button>
+                )}
+                {canManage && (
+                  <Button size="small" variant="text" onClick={() => onEditRubric(m)}>{m.rubric?.length ? "Edit rubric" : "+ Add rubric"}</Button>
+                )}
+              </Stack>
+              <Collapse in={openRubric === m.id} unmountOnExit>
+                <Box sx={{ mt: 1.5 }}><RubricTable rubric={m.rubric} /></Box>
+              </Collapse>
             </Box>
           );
         })}
@@ -128,6 +149,7 @@ export default function ProjectPage() {
   const [error, setError] = useState(null);
   const [tab, setTab] = useState("overview");
   const [editOpen, setEditOpen] = useState(false);
+  const [rubricFor, setRubricFor] = useState(null);
   const [busy, setBusy] = useState(false);
   const [snack, setSnack] = useState(null);
 
@@ -222,6 +244,9 @@ export default function ProjectPage() {
             <Tab value="topics" label="Topics" icon={<EmojiEventsRoundedIcon fontSize="small" />} iconPosition="start" sx={{ minHeight: 52 }} />
           )}
           <Tab value="submissions" label="Submissions" icon={<AssignmentTurnedInRoundedIcon fontSize="small" />} iconPosition="start" sx={{ minHeight: 52 }} />
+          {!p.is_individual && (
+            <Tab value="peer" label="Peer review" icon={<RateReviewRoundedIcon fontSize="small" />} iconPosition="start" sx={{ minHeight: 52 }} />
+          )}
         </Tabs>
       </Paper>
 
@@ -252,7 +277,7 @@ export default function ProjectPage() {
           </Section>
 
           <Section title="Milestones" icon={<FlagRoundedIcon color="primary" />}>
-            <Timeline milestones={p.milestones} />
+            <Timeline milestones={p.milestones} canManage={p.can_manage} onEditRubric={setRubricFor} />
           </Section>
         </Stack>
       )}
@@ -260,6 +285,17 @@ export default function ProjectPage() {
       {tab === "team" && <TeamTab project={p} />}
       {tab === "topics" && p.requires_topic && <TopicsTab project={p} />}
       {tab === "submissions" && <SubmissionsTab project={p} />}
+      {tab === "peer" && !p.is_individual && <PeerReviewTab project={p} />}
+
+      <RubricEditorDialog
+        open={Boolean(rubricFor)}
+        milestone={rubricFor}
+        onClose={() => setRubricFor(null)}
+        onSave={async (criteria) => {
+          setProject(await setRubric(p.id, rubricFor.id, criteria));
+          setSnack({ severity: "success", message: criteria.length ? "Rubric saved — students can see it now." : "Rubric removed." });
+        }}
+      />
 
       <ProjectFormDialog
         open={editOpen}

@@ -49,6 +49,19 @@ Step A4 — milestone submissions:
 Step A5 — grading:
   PUT  /projects/{id}/teams/{team_id}/milestones/{mid}/grade -> teacher grades (+ feedback); every member is notified.
        Works without a submission too (e.g. 0 for missing work). Re-grading overwrites.
+       With a rubric, the grade is the SUM of the criteria (computed on the server).
+
+Step B2 — rubrics:
+  PUT  /projects/{id}/milestones/{mid}/rubric -> teacher sets / removes a milestone's rubric
+       (locked once anyone was graded on that milestone; its total becomes the max points)
+
+Step B1 — peer evaluation (anonymous: students only ever see their OWN ratings):
+  POST /projects/{id}/peer-rounds                    -> teacher opens a review round (title + deadline)
+  POST /projects/{id}/peer-rounds/{rid}/state        -> teacher closes / reopens a round
+  GET  /projects/{id}/peer-review                    -> student: my teammates + what I gave
+  PUT  /projects/{id}/peer-rounds/{rid}/reviews      -> student rates every teammate (1–5 × 3 criteria)
+  GET  /projects/{id}/peer-review/results            -> teacher: averages, contribution factor, comments
+  PUT  /projects/{id}/students/{sid}/adjustment      -> teacher sets a student's individual factor
 
 Concurrency guarantees (enforced by MongoDB, not by the UI):
   - one team per student per project  → unique index on (project_id, student_id)
@@ -74,6 +87,7 @@ from app.config import settings
 
 from app.core.dependencies import get_current_user, require_instructor
 from app.database import (
+    project_peer_reviews_collection,
     courses_collection,
     enrollments_collection,
     users_collection,
@@ -84,6 +98,21 @@ from app.database import (
     projects_collection,
 )
 from app.models.project import (
+    RubricIn,
+    PEER_CRITERIA,
+    AdjustmentIn,
+    MyPeerResponse,
+    MyPeerRound,
+    MyPeerTarget,
+    PeerComment,
+    PeerResultsResponse,
+    PeerReviewsSubmit,
+    PeerRoundCreate,
+    PeerRoundOut,
+    PeerRoundState,
+    PeerScores,
+    PeerStudentResult,
+    PeerTeamResult,
     ProjectGradeIn,
     MilestoneStatusOut,
     MySubmissionsResponse,
@@ -175,17 +204,22 @@ def _require_owner(course: dict[str, Any], user: dict[str, Any]) -> None:
 
 
 def _build_milestones(payload_ms, old: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    old_ids = {m["id"] for m in old}
-    out = [
-        {
-            "id": m.id if m.id in old_ids else uuid.uuid4().hex[:10],
+    old_by_id = {m["id"]: m for m in old}
+    out = []
+    for m in payload_ms:
+        prev = old_by_id.get(m.id)
+        doc = {
+            "id": m.id if prev else uuid.uuid4().hex[:10],
             "title": m.title,
             "description": (m.description or "").strip() or None,
             "due_date": _utc(m.due_date),
             "max_points": m.max_points,
         }
-        for m in payload_ms
-    ]
+        if prev and prev.get("rubric"):
+            # Keep the rubric; its total stays the milestone's maximum.
+            doc["rubric"] = prev["rubric"]
+            doc["max_points"] = prev["max_points"]
+        out.append(doc)
     return sorted(out, key=lambda m: m["due_date"])
 
 
@@ -1119,6 +1153,7 @@ def _sub_out(sub: dict[str, Any], team_name: str, names: dict[ObjectId, str]) ->
         submitted_at=_utc(sub.get("submitted_at") or sub.get("graded_at")), is_late=sub.get("is_late", False), version=sub.get("version", 1),
         grade=sub.get("grade"), feedback=sub.get("feedback"), graded_at=_utc(sub.get("graded_at")),
         no_submission=sub.get("no_submission", False),
+        rubric_scores=sub.get("rubric_scores"),
     )
 
 
@@ -1355,15 +1390,29 @@ async def grade_milestone(
     if team["project_id"] != project["_id"]:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "That team belongs to another project.")
     m = _milestone(project, milestone_id)
-    if payload.grade > m["max_points"]:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"'{m['title']}' is out of {m['max_points']:g} — {payload.grade:g} is too high.")
+    rubric_scores = None
+    grade_value = payload.grade
+    if m.get("rubric"):
+        scores = payload.rubric_scores or {}
+        ids = {c["id"] for c in m["rubric"]}
+        if set(scores) != ids:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Score every rubric criterion.")
+        for c in m["rubric"]:
+            v = scores[c["id"]]
+            if v < 0 or v > c["max_points"]:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, f"'{c['title']}' is out of {c['max_points']:g}.")
+        rubric_scores = {k: round(float(v), 2) for k, v in scores.items()}
+        grade_value = round(sum(rubric_scores.values()), 2)  # the server decides the total
+    if grade_value > m["max_points"]:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"'{m['title']}' is out of {m['max_points']:g} — {grade_value:g} is too high.")
 
     now = datetime.now(timezone.utc)
     feedback = (payload.feedback or "").strip() or None
     existing = await project_submissions_collection.find_one(
         {"project_id": project["_id"], "team_id": team["_id"], "milestone_id": milestone_id}
     )
-    fields = {"grade": round(payload.grade, 2), "feedback": feedback, "graded_at": now, "graded_by": user["_id"]}
+    fields = {"grade": round(grade_value, 2), "feedback": feedback, "graded_at": now, "graded_by": user["_id"],
+              "rubric_scores": rubric_scores}
     if existing:
         await project_submissions_collection.update_one({"_id": existing["_id"]}, {"$set": fields})
     else:
@@ -1380,7 +1429,237 @@ async def grade_milestone(
 
     regraded = existing is not None and existing.get("grade") is not None
     msg = (f"{'Updated grade' if regraded else 'Graded'}: \"{m['title']}\" in {project['title']} — "
-           f"{payload.grade:g}/{m['max_points']:g}" + (" · see the feedback" if feedback else ""))
+           f"{grade_value:g}/{m['max_points']:g}" + (" · see the feedback" if feedback else ""))
     for sid in await _team_members(team["_id"]):
         await notify_user(sid, "grade_posted", msg, course_id=course["_id"], link=f"/projects/{project['_id']}")
     return await all_submissions(project_id, user)
+
+
+
+# ============================================================
+# Step B1 — Peer evaluation
+# ============================================================
+
+FACTOR_MIN, FACTOR_MAX = 0.5, 1.2  # suggested factor is clamped to this range
+
+
+def _round_out(r: dict[str, Any]) -> PeerRoundOut:
+    closes = _utc(r["closes_at"])
+    is_open = not r.get("closed") and datetime.now(timezone.utc) < closes
+    return PeerRoundOut(id=r["id"], title=r["title"], closes_at=closes, is_open=is_open, closed_manually=bool(r.get("closed")))
+
+
+def _round(project: dict[str, Any], round_id: str) -> dict[str, Any]:
+    r = next((r for r in project.get("peer_rounds", []) if r["id"] == round_id), None)
+    if r is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Review round not found.")
+    return r
+
+
+def _no_individual(project: dict[str, Any]) -> None:
+    if project["team_max"] == 1:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Peer review is for team projects.")
+
+
+@router.post("/projects/{project_id}/peer-rounds", response_model=PeerResultsResponse, status_code=status.HTTP_201_CREATED,
+             summary="Teacher: open a peer-review round")
+async def open_peer_round(project_id: str, payload: PeerRoundCreate,
+                          user: Annotated[dict[str, Any], Depends(require_instructor)]) -> PeerResultsResponse:
+    project, course = await _owner_topics_project(project_id, user)
+    _no_individual(project)
+    closes = _utc(payload.closes_at)
+    if closes <= datetime.now(timezone.utc):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The deadline must be in the future.")
+    rnd = {"id": uuid.uuid4().hex[:10], "title": " ".join(payload.title.split()), "closes_at": closes,
+           "closed": False, "created_at": datetime.now(timezone.utc)}
+    await projects_collection.update_one({"_id": project["_id"]}, {"$push": {"peer_rounds": rnd}})
+    students = await project_memberships_collection.find({"project_id": project["_id"]}, {"student_id": 1}).to_list(None)
+    for m in students:
+        await notify_user(m["student_id"], "new_project",
+                          f"Peer review is open for {project['title']}: rate your teammates before {closes:%d %b %H:%M} UTC.",
+                          course_id=course["_id"], link=f"/projects/{project['_id']}")
+    return await peer_results(project_id, user, rnd["id"])
+
+
+@router.post("/projects/{project_id}/peer-rounds/{round_id}/state", response_model=PeerResultsResponse,
+             summary="Teacher: close or reopen a round")
+async def set_peer_round_state(project_id: str, round_id: str, payload: PeerRoundState,
+                               user: Annotated[dict[str, Any], Depends(require_instructor)]) -> PeerResultsResponse:
+    project, course = await _owner_topics_project(project_id, user)
+    _round(project, round_id)
+    await projects_collection.update_one({"_id": project["_id"], "peer_rounds.id": round_id},
+                                         {"$set": {"peer_rounds.$.closed": payload.closed}})
+    return await peer_results(project_id, user, round_id)
+
+
+@router.get("/projects/{project_id}/peer-review", response_model=MyPeerResponse, summary="Student: rate your teammates")
+async def my_peer_review(project_id: str, user: Annotated[dict[str, Any], Depends(get_current_user)]) -> MyPeerResponse:
+    project, course = await _load_project_for(project_id, user)
+    if project["team_max"] == 1:
+        return MyPeerResponse(is_individual=True, has_team=False, rounds=[])
+    team = None if _is_owner(course, user) else await _my_team(project, user)
+    if team is None:
+        return MyPeerResponse(is_individual=False, has_team=False, rounds=[])
+    mates = [sid for sid in await _team_members(team["_id"]) if sid != user["_id"]]
+    names = {u["_id"]: u["name"] for u in await users_collection.find({"_id": {"$in": mates}}, {"name": 1}).to_list(None)}
+    given = {(r["round_id"], r["ratee_id"]): r for r in await project_peer_reviews_collection.find(
+        {"project_id": project["_id"], "rater_id": user["_id"]}).to_list(None)}
+    rounds = []
+    for r in sorted(project.get("peer_rounds", []), key=lambda r: r["created_at"], reverse=True):
+        targets = []
+        for sid in mates:
+            g = given.get((r["id"], sid))
+            targets.append(MyPeerTarget(student_id=str(sid), name=names.get(sid, "Unknown"),
+                                        scores=PeerScores(**g["scores"]) if g else None, comment=g.get("comment") if g else None))
+        rounds.append(MyPeerRound(round=_round_out(r), teammates=targets, completed=bool(mates) and all(t.scores for t in targets)))
+    return MyPeerResponse(is_individual=False, has_team=True, rounds=rounds)
+
+
+@router.put("/projects/{project_id}/peer-rounds/{round_id}/reviews", response_model=MyPeerResponse,
+            summary="Student: submit (or update) your ratings for every teammate")
+async def submit_peer_reviews(project_id: str, round_id: str, payload: PeerReviewsSubmit,
+                              user: Annotated[dict[str, Any], Depends(get_current_user)]) -> MyPeerResponse:
+    project, course = await _load_project_for(project_id, user)
+    _no_individual(project)
+    if _is_owner(course, user) or user["role"] == "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only team members rate each other.")
+    rnd = _round(project, round_id)
+    if not _round_out(rnd).is_open:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This review round is closed.")
+    team = await _my_team(project, user)
+    if team is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "You're not in a team.")
+    mates = {str(sid) for sid in await _team_members(team["_id"]) if sid != user["_id"]}
+    ratees = [r.ratee_id for r in payload.reviews]
+    if len(set(ratees)) != len(ratees):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Each teammate can be rated only once.")
+    if str(user["_id"]) in ratees:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "You can't rate yourself.")
+    if set(ratees) != mates:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Rate every teammate (and only your teammates).")
+    now = datetime.now(timezone.utc)
+    for r in payload.reviews:
+        await project_peer_reviews_collection.update_one(
+            {"round_id": round_id, "rater_id": user["_id"], "ratee_id": ObjectId(r.ratee_id)},
+            {"$set": {"scores": r.scores.model_dump(), "comment": (r.comment or "").strip() or None, "updated_at": now,
+                      "team_id": team["_id"]},
+             "$setOnInsert": {"project_id": project["_id"], "created_at": now}},
+            upsert=True,
+        )
+    return await my_peer_review(project_id, user)
+
+
+@router.get("/projects/{project_id}/peer-review/results", response_model=PeerResultsResponse,
+            summary="Teacher: peer-review results and contribution factors")
+async def peer_results(project_id: str, user: Annotated[dict[str, Any], Depends(require_instructor)],
+                       round_id: Optional[str] = None) -> PeerResultsResponse:
+    project = await _get_project_or_404(project_id)
+    course = await _get_course_or_404(project["course_id"])
+    if not (_is_owner(course, user) or user["role"] == "admin"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the instructor who teaches this course can see peer reviews.")
+    _no_individual(project)
+    rounds = sorted(project.get("peer_rounds", []), key=lambda r: r["created_at"], reverse=True)
+    rid = round_id or (rounds[0]["id"] if rounds else None)
+    total_max = sum(m["max_points"] for m in project.get("milestones", []))
+
+    teams = await project_teams_collection.find({"project_id": project["_id"]}).sort("created_at", 1).to_list(None)
+    members = await project_memberships_collection.find({"project_id": project["_id"]}).to_list(None)
+    names = {u["_id"]: u["name"] for u in await users_collection.find(
+        {"_id": {"$in": [m["student_id"] for m in members]}}, {"name": 1}).to_list(None)}
+    reviews = await project_peer_reviews_collection.find({"round_id": rid}).to_list(None) if rid else []
+    subs = await project_submissions_collection.find({"project_id": project["_id"], "grade": {"$ne": None}}, {"team_id": 1, "grade": 1}).to_list(None)
+    team_points: dict[ObjectId, float] = {}
+    for s_ in subs:
+        team_points[s_["team_id"]] = team_points.get(s_["team_id"], 0) + s_["grade"]
+
+    out_teams = []
+    for t in teams:
+        ms = [m for m in members if m["team_id"] == t["_id"]]
+        ids = [m["student_id"] for m in ms]
+        rows: list[dict[str, Any]] = []
+        for m in ms:
+            sid = m["student_id"]
+            got = [r for r in reviews if r["ratee_id"] == sid and r["rater_id"] in ids]
+            avgs = {c: (round(sum(r["scores"][c] for r in got) / len(got), 2) if got else None) for c in PEER_CRITERIA}
+            overall = round(sum(v for v in avgs.values()) / len(PEER_CRITERIA), 2) if got else None
+            gave = {r["ratee_id"] for r in reviews if r["rater_id"] == sid}
+            rows.append({
+                "m": m, "sid": sid, "avgs": avgs, "overall": overall, "received": len(got),
+                "expected": max(len(ids) - 1, 0), "reviewed": bool(ids) and set(ids) - {sid} <= gave,
+                "comments": [PeerComment(rater_name=names.get(r["rater_id"], "?"), comment=r["comment"]) for r in got if r.get("comment")],
+            })
+        rated = [r["overall"] for r in rows if r["overall"] is not None]
+        team_avg = round(sum(rated) / len(rated), 2) if rated else None
+        pts = round(team_points.get(t["_id"], 0), 2)
+        students = []
+        for r in rows:
+            suggested = None
+            if r["overall"] is not None and team_avg:
+                suggested = round(min(max(r["overall"] / team_avg, FACTOR_MIN), FACTOR_MAX), 2)
+            factor = r["m"].get("adjustment", 1.0)
+            flag = None
+            if suggested is not None and suggested <= 0.8:
+                flag = "low_contribution"
+            elif suggested is not None and suggested >= 1.15:
+                flag = "high_contribution"
+            students.append(PeerStudentResult(
+                student_id=str(r["sid"]), name=names.get(r["sid"], "Unknown"), averages=r["avgs"], overall=r["overall"],
+                ratings_received=r["received"], expected_ratings=r["expected"], reviewed_others=r["reviewed"],
+                suggested_factor=suggested, factor=factor, factor_reason=r["m"].get("adjustment_reason"),
+                flag=flag, comments=r["comments"],
+                individual_points=round(min(pts * factor, total_max), 2) if pts else None,
+            ))
+        out_teams.append(PeerTeamResult(team_id=str(t["_id"]), team_name=t["name"], team_average=team_avg,
+                                        team_points=pts, students=students))
+
+    return PeerResultsResponse(rounds=[_round_out(r) for r in rounds], round_id=rid, total_max_points=total_max, teams=out_teams)
+
+
+@router.put("/projects/{project_id}/students/{student_id}/adjustment", response_model=PeerResultsResponse,
+            summary="Teacher: set a student's individual factor (1.0 = team grade)")
+async def set_adjustment(project_id: str, student_id: str, payload: AdjustmentIn,
+                         user: Annotated[dict[str, Any], Depends(require_instructor)], round_id: Optional[str] = None) -> PeerResultsResponse:
+    project, course = await _owner_topics_project(project_id, user)
+    _no_individual(project)
+    reason = (payload.reason or "").strip() or None
+    if abs(payload.factor - 1.0) > 1e-9 and not reason:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Give a reason when changing a student's share of the team grade.")
+    res = await project_memberships_collection.update_one(
+        {"project_id": project["_id"], "student_id": _oid(student_id, "student id")},
+        {"$set": {"adjustment": round(payload.factor, 2), "adjustment_reason": reason if abs(payload.factor - 1.0) > 1e-9 else None}},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This student isn't in a team for this project.")
+    return await peer_results(project_id, user, round_id)
+
+
+
+# ============================================================
+# Step B2 — Rubrics
+# ============================================================
+
+@router.put("/projects/{project_id}/milestones/{milestone_id}/rubric", response_model=ProjectResponse,
+            summary="Teacher: set (or remove) a milestone's rubric")
+async def set_rubric(project_id: str, milestone_id: str, payload: RubricIn,
+                     user: Annotated[dict[str, Any], Depends(require_instructor)]) -> ProjectResponse:
+    project, course = await _owner_topics_project(project_id, user)
+    m = _milestone(project, milestone_id)
+    if await project_submissions_collection.find_one(
+        {"project_id": project["_id"], "milestone_id": milestone_id, "grade": {"$ne": None}}, {"_id": 1}
+    ):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Someone was already graded on this milestone — the rubric is locked.")
+    old_ids = {c["id"] for c in (m.get("rubric") or [])}
+    criteria = [{
+        "id": c.id if c.id in old_ids else uuid.uuid4().hex[:8],
+        "title": " ".join(c.title.split()),
+        "description": (c.description or "").strip() or None,
+        "max_points": c.max_points,
+        "levels": [{"label": lv.label.strip(), "points": lv.points, "description": (lv.description or "").strip() or None}
+                   for lv in c.levels],
+    } for c in payload.criteria]
+    update: dict[str, Any] = {"milestones.$.rubric": criteria or None}
+    if criteria:
+        update["milestones.$.max_points"] = round(sum(c["max_points"] for c in criteria), 2)
+    await projects_collection.update_one({"_id": project["_id"], "milestones.id": milestone_id}, {"$set": update})
+    project = await projects_collection.find_one({"_id": project["_id"]})
+    return _to_response(project, course, user)

@@ -105,6 +105,45 @@ def linked_cell(
 
 
 # ============================================================
+# Linked project → component score
+# ============================================================
+
+def project_cell(component: dict[str, Any], student_id: ObjectId, projects: dict[str, dict[str, Any]], now: datetime) -> dict[str, Any]:
+    """
+    Score of a "Linked project" component for one student.
+
+    individual points = team points × the student's share (peer evaluation),
+                        capped at the project's total
+    value             = individual points ÷ project total × component max
+
+    Not ready yet:
+      milestone not graded and its due date passed → 'ungraded' (blocks publishing)
+      milestone not graded and not due yet         → 'pending'
+      student in no team                            → no value (teacher enters / excuses it)
+    """
+    p = projects.get(component.get("project_id") or "")
+    if p is None:
+        return {"value": None, "pending": 0, "ungraded": 0}
+    member = p["members"].get(student_id)
+    if member is None or not p["milestones"]:
+        return {"value": None, "pending": 0, "ungraded": 0}
+    team_id, factor = member
+    grades = p["team_grades"].get(team_id, {})
+    pending = ungraded = 0
+    for m in p["milestones"]:
+        if m["id"] in grades:
+            continue
+        if _utc(m["due_date"]) and _utc(m["due_date"]) < now:
+            ungraded += 1
+        else:
+            pending += 1
+    if pending or ungraded or not p["total"]:
+        return {"value": None, "pending": pending, "ungraded": ungraded}
+    individual = min(sum(grades.values()) * factor, p["total"])
+    return {"value": round(individual / p["total"] * component["max_score"], 2), "pending": 0, "ungraded": 0}
+
+
+# ============================================================
 # Final percentage
 # ============================================================
 

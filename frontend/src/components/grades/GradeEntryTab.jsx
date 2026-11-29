@@ -151,7 +151,7 @@ export default function GradeEntryTab({ courseId, configVersion, onGoToConfig, o
           cells[c.id] = { ...server, text: raw, edited: true, error: parsed.error, value: null, excused: false };
           continue;
         }
-        const linked = c.source === "assignments";
+        const linked = c.source !== "manual";
         // Clearing a linked cell = back to automatic.
         const eff =
           linked && parsed.value == null && !parsed.excused
@@ -216,7 +216,7 @@ export default function GradeEntryTab({ courseId, configVersion, onGoToConfig, o
     try {
       const changes = view.changes.map((ch) => {
         const comp = compById[ch.component_id];
-        return comp.source === "assignments" || comp.is_published ? { ...ch, reason: withReason || null } : ch;
+        return comp.source !== "manual" || comp.is_published ? { ...ch, reason: withReason || null } : ch;
       });
       const fresh = await saveGrades(courseId, changes);
       setData(fresh);
@@ -385,7 +385,7 @@ export default function GradeEntryTab({ courseId, configVersion, onGoToConfig, o
                   <TableCell key={c.id} align="center" sx={{ minWidth: 110, verticalAlign: "bottom" }}>
                     <Stack sx={{ alignItems: "center" }}>
                       <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-                        {c.source === "assignments" && <LinkRoundedIcon sx={{ fontSize: 14, color: "primary.main" }} />}
+                        {c.source !== "manual" && <LinkRoundedIcon sx={{ fontSize: 14, color: "primary.main" }} />}
                         <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
                           {c.name}
                         </Typography>
@@ -445,11 +445,11 @@ export default function GradeEntryTab({ courseId, configVersion, onGoToConfig, o
                         : cell.source === "override"
                           ? `Override${cell.reason ? `: ${cell.reason}` : ""} · automatic value ${cell.auto_value == null ? "—" : fmt(cell.auto_value)}`
                           : cell.ungraded
-                            ? `${cell.ungraded} submission${cell.ungraded > 1 ? "s" : ""} not graded yet — grade ${cell.ungraded > 1 ? "them" : "it"} in Assignments`
+                            ? (c.source === "project" ? `${cell.ungraded} project milestone${cell.ungraded > 1 ? "s" : ""} past due and not graded yet — grade ${cell.ungraded > 1 ? "them" : "it"} in the project` : `${cell.ungraded} submission${cell.ungraded > 1 ? "s" : ""} not graded yet — grade ${cell.ungraded > 1 ? "them" : "it"} in Assignments`)
                             : cell.pending
-                              ? `${cell.pending} assignment${cell.pending > 1 ? "s" : ""} not due yet`
+                              ? (c.source === "project" ? `${cell.pending} project milestone${cell.pending > 1 ? "s" : ""} not graded yet (not due)` : `${cell.pending} assignment${cell.pending > 1 ? "s" : ""} not due yet`)
                               : auto
-                                ? "Filled automatically from assignments"
+                                ? (c.source === "project" ? "Filled automatically from the project (team points × peer share)" : "Filled automatically from assignments")
                                 : "";
                       return (
                         <TableCell key={c.id} align="center" sx={{ p: 0.5 }}>

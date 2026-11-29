@@ -134,10 +134,56 @@ export async function submitMilestone(projectId, milestoneId, files, note) {
   return data;
 }
 // ---------- A5: grading ----------
-export async function gradeMilestone(projectId, teamId, milestoneId, grade, feedback) {
-  const { data } = await api.put(`/projects/${projectId}/teams/${teamId}/milestones/${milestoneId}/grade`, { grade, feedback });
+export async function gradeMilestone(projectId, teamId, milestoneId, grade, feedback, rubricScores = null) {
+  const { data } = await api.put(`/projects/${projectId}/teams/${teamId}/milestones/${milestoneId}/grade`,
+    { grade, feedback, rubric_scores: rubricScores });
   return data;
 }
+
+// ---------- B1: peer evaluation ----------
+export async function getMyPeerReview(projectId) {
+  const { data } = await api.get(`/projects/${projectId}/peer-review`);
+  return data;
+}
+export async function submitPeerReviews(projectId, roundId, reviews) {
+  const { data } = await api.put(`/projects/${projectId}/peer-rounds/${roundId}/reviews`, { reviews });
+  return data;
+}
+export async function getPeerResults(projectId, roundId) {
+  const { data } = await api.get(`/projects/${projectId}/peer-review/results`, { params: roundId ? { round_id: roundId } : {} });
+  return data;
+}
+export async function openPeerRound(projectId, title, closesAt) {
+  const { data } = await api.post(`/projects/${projectId}/peer-rounds`, { title, closes_at: closesAt });
+  return data;
+}
+export async function setPeerRoundState(projectId, roundId, closed) {
+  const { data } = await api.post(`/projects/${projectId}/peer-rounds/${roundId}/state`, { closed });
+  return data;
+}
+export async function setAdjustment(projectId, studentId, factor, reason, roundId) {
+  const { data } = await api.put(`/projects/${projectId}/students/${studentId}/adjustment`, { factor, reason },
+    { params: roundId ? { round_id: roundId } : {} });
+  return data;
+}
+export const PEER_CRITERIA = [
+  { key: "contribution", label: "Contribution", hint: "Did their share of the work" },
+  { key: "communication", label: "Communication", hint: "Responded, shared updates, attended meetings" },
+  { key: "reliability", label: "Reliability", hint: "Met deadlines, quality of work" },
+];
+
+// ---------- B2: rubrics ----------
+export async function setRubric(projectId, milestoneId, criteria) {
+  const { data } = await api.put(`/projects/${projectId}/milestones/${milestoneId}/rubric`, { criteria });
+  return data;
+}
+/** Default levels for a criterion worth `max` points. */
+export const defaultLevels = (max) => [
+  { label: "Excellent", points: max },
+  { label: "Good", points: Math.round(max * 0.75 * 2) / 2 },
+  { label: "Fair", points: Math.round(max * 0.5 * 2) / 2 },
+  { label: "Poor", points: Math.round(max * 0.25 * 2) / 2 },
+];
 
 /** Download with the auth header (a plain <a href> wouldn't send the token). */
 export async function downloadProjectFile(submissionId, file) {

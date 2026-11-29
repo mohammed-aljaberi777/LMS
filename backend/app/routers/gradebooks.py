@@ -44,6 +44,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from app.core.dependencies import get_current_user, require_admin, require_instructor
 from app.database import (
+    project_memberships_collection,
+    project_submissions_collection,
+    projects_collection,
     assignments_collection,
     grade_audit_logs_collection,
     courses_collection,
@@ -85,7 +88,7 @@ from app.models.grading import (
 )
 from app.services.audit import cell_label, log_grade_event
 from app.services.notifications import notify_course_students, notify_user
-from app.services.grading import compute_final, get_grading_settings, letter_for, linked_cell
+from app.services.grading import compute_final, get_grading_settings, letter_for, linked_cell, project_cell
 
 router = APIRouter(tags=["gradebooks"])
 
@@ -286,6 +289,15 @@ async def save_gradebook_config(
                 "Some linked assignments don't belong to this course.",
             )
 
+    # 1b) Linked projects must belong to this course.
+    proj_ids = [c.project_id for c in payload.components if c.project_id]
+    if proj_ids:
+        found = await projects_collection.count_documents(
+            {"_id": {"$in": [_oid(p_, "project id") for p_ in proj_ids]}, "course_id": course["_id"]}
+        )
+        if found != len(proj_ids):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The linked project doesn't belong to this course.")
+
     # 2) Build the new component list (keep ids of existing items).
     new_components: list[dict[str, Any]] = []
     for c in payload.components:
@@ -300,6 +312,7 @@ async def save_gradebook_config(
                 "max_score": c.max_score,
                 "source": c.source,
                 "assignment_ids": c.assignment_ids,
+                "project_id": c.project_id,
                 "assignment_method": c.assignment_method,
                 "is_published": old.get("is_published", False) if old else False,
             }
@@ -391,6 +404,7 @@ def _live_cells(
     assignments: dict[str, dict[str, Any]],
     submissions: dict[tuple[str, ObjectId], dict[str, Any]],
     now: datetime,
+    projects: Optional[dict[str, dict[str, Any]]] = None,
 ) -> dict[str, CellOut]:
     """One student's cells, calculated live (used by the teacher table AND the student view)."""
     cells: dict[str, CellOut] = {}
@@ -403,7 +417,8 @@ def _live_cells(
                 source="manual",
             )
             continue
-        auto = linked_cell(c, student_id, assignments, submissions, now)
+        auto = (project_cell(c, student_id, projects or {}, now) if c["source"] == "project"
+                else linked_cell(c, student_id, assignments, submissions, now))
         if stored:  # teacher override (a mark, or excused)
             cells[c["id"]] = CellOut(
                 value=None if stored.get("excused") else stored.get("value"),
@@ -423,6 +438,31 @@ def _live_cells(
                 ungraded=auto["ungraded"],
             )
     return cells
+
+
+async def _project_data(comps: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """For every linked project: milestones, total, each student's team + share, graded points per team."""
+    out: dict[str, dict[str, Any]] = {}
+    for c in comps:
+        pid = c.get("project_id") if c.get("source") == "project" else None
+        if not pid or pid in out:
+            continue
+        project = await projects_collection.find_one({"_id": ObjectId(pid)})
+        if project is None:
+            continue
+        members = {
+            m["student_id"]: (m["team_id"], float(m.get("adjustment", 1.0)))
+            for m in await project_memberships_collection.find({"project_id": project["_id"]}).to_list(None)
+        }
+        team_grades: dict[ObjectId, dict[str, float]] = {}
+        for sub in await project_submissions_collection.find(
+            {"project_id": project["_id"], "grade": {"$ne": None}}, {"team_id": 1, "milestone_id": 1, "grade": 1}
+        ).to_list(None):
+            team_grades.setdefault(sub["team_id"], {})[sub["milestone_id"]] = float(sub["grade"])
+        ms = project.get("milestones", [])
+        out[pid] = {"milestones": ms, "total": float(sum(m["max_points"] for m in ms)),
+                    "members": members, "team_grades": team_grades}
+    return out
 
 
 async def _linked_data(
@@ -486,6 +526,7 @@ async def _build_gradebook(
     student_ids = [s["_id"] for s in students]
 
     assignments, submissions = await _linked_data(comps, student_ids)
+    projects = await _project_data(comps)
 
     records = {
         r["student_id"]: r
@@ -518,7 +559,7 @@ async def _build_gradebook(
             ))
             continue
 
-        cells = _live_cells(comps, s["_id"], rec.get("scores", {}), assignments, submissions, now)
+        cells = _live_cells(comps, s["_id"], rec.get("scores", {}), assignments, submissions, now, projects)
 
         res = compute_final(comps, {cid: cell.model_dump() for cid, cell in cells.items()})
         complete += res["complete"]
@@ -653,11 +694,11 @@ async def save_grades(
             unsets.setdefault(sid, {})[key] = ""  # clear (linked → back to automatic)
             continue
 
-        is_linked = comp["source"] == "assignments"
+        is_linked = comp["source"] != "manual"
         if is_linked and (reason is None or len(reason) < 3):
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,
-                f"'{comp['name']}' comes from assignments — give a reason to override it.",
+                f"'{comp['name']}' is calculated automatically — give a reason to override it.",
             )
         sets.setdefault(sid, {})[key] = {
             "value": None if ch.excused else round(ch.value, 2),
@@ -1109,7 +1150,8 @@ async def _my_cells(gradebook: dict[str, Any], student_id: ObjectId, record: dic
     if gradebook.get("status") == "published" and record.get("final"):
         return {cid: CellOut(**c) for cid, c in record["final"].get("cells", {}).items()}
     assignments, submissions = await _linked_data(comps, [student_id])
-    return _live_cells(comps, student_id, record.get("scores", {}), assignments, submissions, datetime.now(timezone.utc))
+    projects = await _project_data(comps)
+    return _live_cells(comps, student_id, record.get("scores", {}), assignments, submissions, datetime.now(timezone.utc), projects)
 
 
 @router.get(
@@ -1309,7 +1351,7 @@ async def admin_correct_student(
         new_cells[comp["id"]] = CellOut(
             value=None if ch.excused or ch.value is None else round(ch.value, 2),
             excused=ch.excused,
-            source="override" if comp["source"] == "assignments" else "manual",
+            source="override" if comp["source"] != "manual" else "manual",
             reason=payload.reason,
         ).model_dump(exclude={"history"})
         changed.append((comp, old_label, new_label))

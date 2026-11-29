@@ -79,7 +79,7 @@ class GradingSettingsResponse(BaseModel):
 # Step 2 — Course gradebook configuration
 # ============================================================
 
-ComponentSource = Literal["manual", "assignments"]
+ComponentSource = Literal["manual", "assignments", "project"]
 AssignmentMethod = Literal["equal", "points"]
 GradebookStatus = Literal["not_configured", "draft", "published"]
 
@@ -98,6 +98,7 @@ class ComponentIn(BaseModel):
     max_score: float = Field(..., gt=0, le=1000)
     source: ComponentSource = "manual"
     assignment_ids: list[str] = Field(default_factory=list)
+    project_id: Optional[str] = None  # source == "project": marks come from that project (× peer share)
     # equal  = average of each assignment's percentage (every assignment counts the same)
     # points = total points earned / total points possible (bigger assignments count more)
     assignment_method: AssignmentMethod = "equal"
@@ -126,7 +127,12 @@ class ComponentIn(BaseModel):
             if len(set(self.assignment_ids)) != len(self.assignment_ids):
                 raise ValueError(f"'{self.name}': the same assignment is selected twice.")
         else:
-            self.assignment_ids = []  # manual items never carry links
+            self.assignment_ids = []  # only assignment items carry assignment links
+        if self.source == "project":
+            if not self.project_id:
+                raise ValueError(f"'{self.name}': choose the project to link.")
+        else:
+            self.project_id = None
         return self
 
 
@@ -153,6 +159,9 @@ class GradebookConfigUpdate(BaseModel):
         linked = [a for c in self.components for a in c.assignment_ids]
         if len(set(linked)) != len(linked):
             raise ValueError("An assignment can be linked to only one assessment item.")
+        projects = [c.project_id for c in self.components if c.project_id]
+        if len(set(projects)) != len(projects):
+            raise ValueError("A project can be linked to only one assessment item.")
         return self
 
 
@@ -164,6 +173,7 @@ class ComponentOut(BaseModel):
     max_score: float
     source: ComponentSource
     assignment_ids: list[str] = []
+    project_id: Optional[str] = None
     assignment_method: AssignmentMethod = "equal"
     is_published: bool = False
     has_grades: bool = False  # teacher already typed marks for this item

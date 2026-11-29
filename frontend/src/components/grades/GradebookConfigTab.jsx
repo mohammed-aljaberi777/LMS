@@ -47,6 +47,8 @@ import GradingRoundedIcon from "@mui/icons-material/GradingRounded";
 import WarningAmberRoundedIcon from "@mui/icons-material/WarningAmberRounded";
 
 import { listCourseAssignments } from "../../api/assignments";
+import { listCourseProjects } from "../../api/projects";
+import AccountTreeRoundedIcon from "@mui/icons-material/AccountTreeRounded";
 import { apiError, saveGradebookConfig } from "../../api/gradebooks";
 import { Section } from "../ui";
 
@@ -89,6 +91,7 @@ const toRow = (c = {}) => ({
   source: c.source ?? "manual",
   assignment_ids: c.assignment_ids ?? [],
   assignment_method: c.assignment_method ?? "equal",
+  project_id: c.project_id ?? "",
   has_grades: Boolean(c.has_grades),
   is_published: Boolean(c.is_published),
 });
@@ -106,12 +109,14 @@ export default function GradebookConfigTab({ courseId, config, onSaved }) {
   const [original, setOriginal] = useState(() => snapshot(config.components.map(toRow)));
 
   const [assignments, setAssignments] = useState([]);
+  const [projects, setProjects] = useState([]);
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(null); // list of destructive changes
   const [snack, setSnack] = useState(null);
 
   useEffect(() => {
     listCourseAssignments(courseId).then(setAssignments).catch(() => {});
+    listCourseProjects(courseId).then(setProjects).catch(() => {});
   }, [courseId]);
 
   // Re-sync when the parent hands us a freshly saved config.
@@ -140,7 +145,10 @@ export default function GradebookConfigTab({ courseId, config, onSaved }) {
       if (isNaN(num(r.max_score)) || num(r.max_score) <= 0 || num(r.max_score) > 1000)
         p.push(`${label}: max score must be between 1 and 1000.`);
       if (r.source === "assignments" && r.assignment_ids.length === 0) p.push(`${label}: choose the assignments to link.`);
+      if (r.source === "project" && !r.project_id) p.push(`${label}: choose the project to link.`);
     });
+    const linkedProjects = rows.filter((r) => r.source === "project" && r.project_id).map((r) => r.project_id);
+    if (new Set(linkedProjects).size !== linkedProjects.length) p.push("A project can be linked to only one item.");
     const names = rows.map((r) => r.name.trim().toLowerCase()).filter(Boolean);
     if (new Set(names).size !== names.length) p.push("Two items have the same name.");
     if (rows.length && Math.abs(totalRounded - 100) > 0.01) p.push(`Weights must total 100% (now ${fmt(totalRounded)}%).`);
@@ -174,6 +182,7 @@ export default function GradebookConfigTab({ courseId, config, onSaved }) {
           max_score: num(r.max_score),
           source: r.source,
           assignment_ids: r.source === "assignments" ? r.assignment_ids : [],
+          project_id: r.source === "project" ? r.project_id : null,
           assignment_method: r.assignment_method,
         })),
         confirm_destructive: confirmDestructive,
@@ -315,6 +324,11 @@ export default function GradebookConfigTab({ courseId, config, onSaved }) {
                           <LinkRoundedIcon fontSize="small" /> <span>Linked assignments</span>
                         </Stack>
                       </MenuItem>
+                      <MenuItem value="project">
+                        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                          <AccountTreeRoundedIcon fontSize="small" /> <span>Linked project</span>
+                        </Stack>
+                      </MenuItem>
                     </Select>
                     <TextField
                       label="Weight"
@@ -372,6 +386,31 @@ export default function GradebookConfigTab({ courseId, config, onSaved }) {
                   )}
 
                   {/* ---- Linked assignments ---- */}
+                  {r.source === "project" && (
+                    <Box sx={{ mt: 1.5, pl: { md: 2.5 }, borderLeft: { md: 3 }, borderColor: { md: "secondary.light" } }}>
+                      {projects.length === 0 ? (
+                        <Alert severity="warning" sx={{ py: 0 }}>This course has no projects yet. Create one first, or switch to manual entry.</Alert>
+                      ) : (
+                        <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} sx={{ alignItems: { sm: "center" } }}>
+                          <Select size="small" displayEmpty value={r.project_id} disabled={readOnly}
+                            onChange={(e) => update(r.key, { project_id: e.target.value })} sx={{ minWidth: 240 }}>
+                            <MenuItem value="" disabled><em>Choose a project</em></MenuItem>
+                            {projects.map((pr) => (
+                              <MenuItem key={pr.id} value={pr.id}
+                                disabled={rows.some((o) => o.key !== r.key && o.source === "project" && o.project_id === pr.id)}>
+                                {pr.title} · {pr.milestones.reduce((s, m) => s + m.max_points, 0)} pts
+                              </MenuItem>
+                            ))}
+                          </Select>
+                          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                            Each student gets: team points × their peer-review share ÷ project total × {num(r.max_score) || "max"}.
+                            Filled in once every milestone is graded.
+                          </Typography>
+                        </Stack>
+                      )}
+                    </Box>
+                  )}
+
                   {r.source === "assignments" && (
                     <Box sx={{ mt: 1.5, pl: { md: 1 }, borderLeft: { md: 3 }, borderColor: { md: "primary.light" } }}>
                       {assignments.length === 0 ? (

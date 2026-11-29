@@ -260,6 +260,7 @@ class SubmissionOut(BaseModel):
     feedback: Optional[str] = None
     graded_at: Optional[datetime] = None
     no_submission: bool = False  # teacher graded a team that never submitted
+    rubric_scores: Optional[dict[str, float]] = None
 
 
 MilestoneState = Literal["open", "submitted", "late", "graded", "overdue"]
@@ -305,6 +306,151 @@ class ProjectGradeIn(BaseModel):
 
     grade: float = Field(..., ge=0)
     feedback: Optional[str] = Field(None, max_length=2000)
+    # criterion_id -> points. Required when the milestone has a rubric; the grade
+    # is then calculated on the server from these (the "grade" field is ignored).
+    rubric_scores: Optional[dict[str, float]] = None
+
+
+# ============================================================
+# Step B1 — Peer evaluation
+# ============================================================
+
+PEER_CRITERIA = ("contribution", "communication", "reliability")
+
+
+class PeerRoundCreate(BaseModel):
+    title: str = Field(..., min_length=3, max_length=80)
+    closes_at: datetime
+
+
+class PeerRoundState(BaseModel):
+    closed: bool
+
+
+class PeerScores(BaseModel):
+    contribution: int = Field(..., ge=1, le=5)
+    communication: int = Field(..., ge=1, le=5)
+    reliability: int = Field(..., ge=1, le=5)
+
+
+class PeerReviewIn(BaseModel):
+    ratee_id: str
+    scores: PeerScores
+    comment: Optional[str] = Field(None, max_length=1000)  # visible to the teacher only
+
+
+class PeerReviewsSubmit(BaseModel):
+    reviews: list[PeerReviewIn] = Field(..., min_length=1, max_length=10)
+
+
+class AdjustmentIn(BaseModel):
+    factor: float = Field(..., ge=0, le=1.5)  # 1.0 = team grade unchanged
+    reason: Optional[str] = Field(None, max_length=300)
+
+
+class PeerRoundOut(BaseModel):
+    id: str
+    title: str
+    closes_at: datetime
+    is_open: bool
+    closed_manually: bool
+
+
+class MyPeerTarget(BaseModel):
+    student_id: str
+    name: str
+    scores: Optional[PeerScores] = None   # what *I* gave (only my own ratings)
+    comment: Optional[str] = None
+
+
+class MyPeerRound(BaseModel):
+    round: PeerRoundOut
+    teammates: list[MyPeerTarget]
+    completed: bool
+
+
+class MyPeerResponse(BaseModel):
+    is_individual: bool
+    has_team: bool
+    rounds: list[MyPeerRound]
+
+
+class PeerComment(BaseModel):
+    rater_name: str
+    comment: str
+
+
+class PeerStudentResult(BaseModel):
+    student_id: str
+    name: str
+    averages: dict[str, Optional[float]]   # per criterion
+    overall: Optional[float] = None
+    ratings_received: int
+    expected_ratings: int
+    reviewed_others: bool                  # did this student submit their own ratings?
+    suggested_factor: Optional[float] = None
+    factor: float = 1.0                    # applied adjustment
+    factor_reason: Optional[str] = None
+    flag: Optional[Literal["low_contribution", "high_contribution"]] = None
+    comments: list[PeerComment]
+    individual_points: Optional[float] = None  # team points × factor (capped at the max)
+
+
+class PeerTeamResult(BaseModel):
+    team_id: str
+    team_name: str
+    team_average: Optional[float] = None
+    team_points: float
+    students: list[PeerStudentResult]
+
+
+class PeerResultsResponse(BaseModel):
+    rounds: list[PeerRoundOut]
+    round_id: Optional[str] = None
+    total_max_points: float
+    teams: list[PeerTeamResult]
+
+
+# ============================================================
+# Step B2 — Rubrics
+# ============================================================
+
+class RubricLevel(BaseModel):
+    label: str = Field(..., min_length=1, max_length=40)
+    points: float = Field(..., ge=0)
+    description: Optional[str] = Field(None, max_length=300)
+
+
+class RubricCriterion(BaseModel):
+    id: Optional[str] = None
+    title: str = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = Field(None, max_length=500)
+    max_points: float = Field(..., gt=0, le=1000)
+    levels: list[RubricLevel] = Field(..., min_length=1, max_length=6)
+
+    @model_validator(mode="after")
+    def _check(self):
+        for lv in self.levels:
+            if lv.points > self.max_points:
+                raise ValueError(f"'{self.title}': level '{lv.label}' gives more than {self.max_points:g} points.")
+        labels = [lv.label.strip().lower() for lv in self.levels]
+        if len(set(labels)) != len(labels):
+            raise ValueError(f"'{self.title}': two levels have the same name.")
+        self.levels = sorted(self.levels, key=lambda lv: lv.points, reverse=True)
+        return self
+
+
+class RubricIn(BaseModel):
+    """Empty list = remove the rubric."""
+
+    criteria: list[RubricCriterion] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="after")
+    def _check(self):
+        titles = [c.title.strip().lower() for c in self.criteria]
+        if len(set(titles)) != len(titles):
+            raise ValueError("Two criteria have the same name.")
+        return self
 
 
 class MilestoneOut(BaseModel):
@@ -313,6 +459,7 @@ class MilestoneOut(BaseModel):
     description: Optional[str] = None
     due_date: datetime
     max_points: float
+    rubric: Optional[list[RubricCriterion]] = None  # total of criteria = max_points
 
 
 class ProjectResponse(BaseModel):

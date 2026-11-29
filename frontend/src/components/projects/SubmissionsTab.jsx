@@ -55,6 +55,7 @@ import {
   submitMilestone,
 } from "../../api/projects";
 import { PageSkeleton } from "../ui";
+import RubricTable from "./RubricTable";
 
 const fmt = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
 const MAX_FILES = 5;
@@ -133,6 +134,12 @@ function MilestoneCard({ row, projectId, onDone, setSnack }) {
         <Chip label={meta.label} color={meta.color} variant={row.state === "open" ? "outlined" : "filled"} />
       </Stack>
       {m.description && <Typography variant="body2" sx={{ color: "text.secondary", whiteSpace: "pre-wrap", mb: 2 }}>{m.description}</Typography>}
+      {m.rubric?.length > 0 && (
+        <Box sx={{ mb: 2 }}>
+          <Typography variant="subtitle2" sx={{ mb: 1 }}>{s?.rubric_scores ? "How you were graded" : "How this will be graded"}</Typography>
+          <RubricTable rubric={m.rubric} scores={s?.rubric_scores || undefined} />
+        </Box>
+      )}
 
       {s && (
         <Paper variant="outlined" sx={{ p: 2, mb: 2, bgcolor: "background.default" }}>
@@ -322,8 +329,8 @@ export default function SubmissionsTab({ project }) {
       <GradeDialog
         open={open}
         onClose={() => setOpen(null)}
-        onSave={async (grade, feedback) => {
-          setAll(await gradeMilestone(project.id, open.team.team_id, open.milestone.id, grade, feedback));
+        onSave={async (grade, feedback, rubricScores) => {
+          setAll(await gradeMilestone(project.id, open.team.team_id, open.milestone.id, grade, feedback, rubricScores));
           setOpen(null);
           setSnack({ severity: "success", message: `Graded — ${open.team.team_name} has been notified.` });
         }}
@@ -340,6 +347,7 @@ export default function SubmissionsTab({ project }) {
 function GradeDialog({ open, onClose, onSave }) {
   const [grade, setGrade] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [scores, setScores] = useState({}); // rubric: criterionId -> points
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
 
@@ -347,21 +355,24 @@ function GradeDialog({ open, onClose, onSave }) {
     if (open) {
       setGrade(open.submission?.grade != null ? String(open.submission.grade) : "");
       setFeedback(open.submission?.feedback || "");
+      setScores(open.submission?.rubric_scores || {});
       setError(null);
     }
   }, [open]);
 
   if (!open) return <Dialog open={false} />;
   const { team, milestone: m, submission: s } = open;
-  const n = Number(grade);
-  const invalid = grade === "" || isNaN(n) || n < 0 || n > m.max_points;
+  const rubric = m.rubric?.length ? m.rubric : null;
+  const rubricDone = rubric ? rubric.every((c) => scores[c.id] != null) : true;
+  const n = rubric ? rubric.reduce((acc, c) => acc + (scores[c.id] ?? 0), 0) : Number(grade);
+  const invalid = rubric ? !rubricDone : grade === "" || isNaN(n) || n < 0 || n > m.max_points;
   const real = s && !s.no_submission;
 
   async function save() {
     setSaving(true);
     setError(null);
     try {
-      await onSave(n, feedback.trim() || null);
+      await onSave(n, feedback.trim() || null, rubric ? scores : null);
     } catch (err) {
       setError(apiError(err, "Could not save the grade."));
     } finally {
@@ -385,12 +396,22 @@ function GradeDialog({ open, onClose, onSave }) {
           ) : (
             <Alert severity="warning">This team hasn't submitted anything for this milestone. You can still record a grade (e.g. 0).</Alert>
           )}
-          <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-            <TextField label="Grade" type="number" value={grade} onChange={(e) => setGrade(e.target.value)} error={grade !== "" && invalid}
-              autoFocus sx={{ width: 140 }} slotProps={{ htmlInput: { min: 0, max: m.max_points, step: 0.5 } }} />
-            <Typography sx={{ color: "text.secondary" }}>/ {fmt(m.max_points)}</Typography>
-            {!real && <Button size="small" onClick={() => setGrade("0")}>Give 0</Button>}
-          </Stack>
+          {rubric ? (
+            <Box>
+              <Typography variant="subtitle2" sx={{ mb: 1 }}>Click a level for each criterion</Typography>
+              <RubricTable rubric={rubric} scores={scores} onSelect={(cid, pts) => setScores((sc) => ({ ...sc, [cid]: pts }))} />
+              {!real && (
+                <Button size="small" sx={{ mt: 1 }} onClick={() => setScores(Object.fromEntries(rubric.map((c) => [c.id, 0])))}>Give 0 on every criterion</Button>
+              )}
+            </Box>
+          ) : (
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+              <TextField label="Grade" type="number" value={grade} onChange={(e) => setGrade(e.target.value)} error={grade !== "" && invalid}
+                autoFocus sx={{ width: 140 }} slotProps={{ htmlInput: { min: 0, max: m.max_points, step: 0.5 } }} />
+              <Typography sx={{ color: "text.secondary" }}>/ {fmt(m.max_points)}</Typography>
+              {!real && <Button size="small" onClick={() => setGrade("0")}>Give 0</Button>}
+            </Stack>
+          )}
           <TextField label="Feedback for the team (optional)" multiline minRows={4} value={feedback} onChange={(e) => setFeedback(e.target.value)}
             placeholder="What was good? What should they improve?" slotProps={{ htmlInput: { maxLength: 2000 } }} />
           {s?.grade != null && (
@@ -403,7 +424,7 @@ function GradeDialog({ open, onClose, onSave }) {
       <DialogActions>
         <Button onClick={onClose} disabled={saving}>Cancel</Button>
         <Button variant="contained" disabled={invalid || saving} onClick={save}>
-          {saving ? <CircularProgress size={20} color="inherit" /> : s?.grade != null ? "Update grade" : "Save grade"}
+          {saving ? <CircularProgress size={20} color="inherit" /> : `${s?.grade != null ? "Update grade" : "Save grade"}${rubric && rubricDone ? ` (${fmt(n)})` : ""}`}
         </Button>
       </DialogActions>
     </Dialog>
