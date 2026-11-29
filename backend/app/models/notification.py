@@ -21,6 +21,7 @@ class NotificationResponse(BaseModel):
     type: Literal[
         "new_material", "new_assignment", "new_lecture", "announcement",
         "grade_posted", "new_quiz", "forum_thread", "forum_reply",
+        "grade_published", "final_grades", "grade_corrected",
     ]
     message: str
     course_id: Optional[str] = None

@@ -3,7 +3,13 @@ User management endpoints.
 
 GET   /users                 -> list all users (admin only)
 GET   /users/me              -> current user's profile (any logged-in user)
+PATCH /users/me              -> admin only: change own name (others get 403)
+PATCH /users/{user_id}/name  -> change a user's name (admin only)
 PATCH /users/{user_id}/role  -> change a user's role (admin only)
+
+Why names are locked: a student could rename themselves to a classmate's name
+and confuse the teacher when entering grades. Names are part of the identity,
+so only the administration can correct them.
 """
 
 from typing import Annotated, Any
@@ -61,6 +67,11 @@ async def update_my_profile(
     payload: ProfileUpdateRequest,
     current_user: Annotated[dict[str, Any], Depends(get_current_user)],
 ) -> UserResponse:
+    if current_user["role"] != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your name is managed by the administration. Contact the admin to correct it.",
+        )
     new_name = payload.name.strip()
     if not (2 <= len(new_name) <= 80):
         raise HTTPException(
@@ -171,4 +182,30 @@ async def update_user_role(
     )
 
     target["role"] = payload.role
+    return _user_doc_to_response(target)
+
+
+
+@router.patch(
+    "/{user_id}/name",
+    response_model=UserResponse,
+    summary="Correct a user's name (admin only)",
+)
+async def update_user_name(
+    user_id: str,
+    payload: ProfileUpdateRequest,
+    _admin: Annotated[dict[str, Any], Depends(require_admin)],
+) -> UserResponse:
+    try:
+        target_oid = ObjectId(user_id)
+    except (InvalidId, TypeError):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid user id format.")
+    new_name = " ".join(payload.name.split())
+    if not (2 <= len(new_name) <= 80):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Name must be 2-80 characters.")
+    target = await users_collection.find_one({"_id": target_oid})
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    await users_collection.update_one({"_id": target_oid}, {"$set": {"name": new_name}})
+    target["name"] = new_name
     return _user_doc_to_response(target)

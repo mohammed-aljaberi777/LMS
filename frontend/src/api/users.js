@@ -14,6 +14,12 @@ export async function updateUserRole(userId, role) {
   return data;
 }
 
+/** Admin only — names are managed by the administration. */
+export async function updateUserName(userId, name) {
+  const { data } = await api.patch(`/users/${userId}/name`, { name });
+  return data;
+}
+
 export async function getMyProfile() {
   const { data } = await api.get("/users/me");
   return data;

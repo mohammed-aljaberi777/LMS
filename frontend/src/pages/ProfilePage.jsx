@@ -3,7 +3,8 @@
  *
  * Sections:
  *   1. Gradient hero with big avatar + name + role chip
- *   2. "Personal information" card (name editable inline)
+ *   2. "Personal information" card (name editable by the ADMIN only —
+ *      students and instructors see it read-only; the backend enforces this)
  *   3. "Security" card (change password form)
  */
 
@@ -331,7 +332,7 @@ export default function ProfilePage() {
               sx={{ alignItems: "center", justifyContent: "space-between", mb: 2 }}
             >
               <Typography variant="h6">Personal information</Typography>
-              {!editingName && (
+              {!editingName && profile.role === "admin" && (
                 <Button
                   size="small"
                   startIcon={<EditRoundedIcon />}
@@ -378,7 +379,14 @@ export default function ProfilePage() {
                     </IconButton>
                   </Stack>
                 ) : (
-                  <Typography variant="body1">{profile.name}</Typography>
+                  <>
+                    <Typography variant="body1">{profile.name}</Typography>
+                    {profile.role !== "admin" && (
+                      <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                        Your name is managed by the administration. Contact the admin if it needs a correction.
+                      </Typography>
+                    )}
+                  </>
                 )}
               </Box>
 

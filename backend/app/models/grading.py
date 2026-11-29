@@ -190,6 +190,20 @@ class GradebookConfigResponse(BaseModel):
 CellSource = Literal["manual", "linked", "override"]
 
 
+class ChangeOut(BaseModel):
+    """
+    One recorded change to a mark (or result) that students could already see.
+    Drafts are never recorded — only published marks and admin corrections.
+    """
+
+    old_value: Optional[str] = None
+    new_value: Optional[str] = None
+    reason: Optional[str] = None
+    changed_at: datetime
+    actor_name: Optional[str] = None   # hidden from students
+    actor_role: Optional[str] = None   # "instructor" | "admin"
+
+
 class CellOut(BaseModel):
     """One cell of the grade table (student × assessment item)."""
 
@@ -200,6 +214,7 @@ class CellOut(BaseModel):
     pending: int = 0                    # linked: assignments not due yet
     ungraded: int = 0                   # linked: submitted but not graded yet
     reason: Optional[str] = None        # why the teacher overrode / excused a linked item
+    history: list[ChangeOut] = Field(default_factory=list)  # newest first (never stored in the snapshot)
 
 
 class ResultOut(BaseModel):
@@ -221,6 +236,7 @@ class StudentRow(BaseModel):
     incomplete: bool = False            # "I" — result finalised later by the admin
     incomplete_reason: Optional[str] = None
     late_enrollment: bool = False       # enrolled after final grades were published
+    result_history: list[ChangeOut] = Field(default_factory=list)  # admin corrections of the final result
 
 
 class GradebookResponse(BaseModel):
@@ -332,6 +348,7 @@ class MyItem(BaseModel):
     source: ComponentSource
     status: MyItemStatus          # hidden = the teacher hasn't shown this item yet
     value: Optional[float] = None  # only when status == "graded"
+    history: list[ChangeOut] = Field(default_factory=list)  # changes after it was shown to me
 
 
 class MyResult(BaseModel):
@@ -342,6 +359,7 @@ class MyResult(BaseModel):
     passed: Optional[bool] = None
     incomplete: bool = False
     published_at: Optional[datetime] = None
+    history: list[ChangeOut] = Field(default_factory=list)  # corrections after publishing
 
 
 class MyCourseGrades(BaseModel):
@@ -451,6 +469,21 @@ class AnalyticsResponse(BaseModel):
     histogram: list[dict[str, Any]]             # [{range: "80–89", count}]
     components: list[ComponentStats]
     at_risk: list[AtRiskStudent]
+
+
+class CorrectionLogEntry(BaseModel):
+    """Admin: one row of the recent-corrections list."""
+
+    course_id: str
+    course_title: str
+    student_name: Optional[str] = None
+    item: Optional[str] = None          # None = the overall result
+    old_value: Optional[str] = None
+    new_value: Optional[str] = None
+    reason: Optional[str] = None
+    action: str
+    actor_name: Optional[str] = None
+    changed_at: datetime
 
 
 class GradebookSummary(BaseModel):

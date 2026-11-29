@@ -60,6 +60,7 @@ import PeopleAltRoundedIcon from "@mui/icons-material/PeopleAltRounded";
 import { letterFor } from "../../api/grading";
 import { apiError, computeFinal, getGradebook, importGradesPreview, publishComponent, saveGrades } from "../../api/gradebooks";
 import { EmptyState, PageSkeleton } from "../ui";
+import ChangeInfo from "./ChangeInfo";
 
 const EX_WORDS = new Set(["ex", "exc", "excused"]);
 const fmt = (n) => (n == null ? "" : Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
@@ -504,6 +505,11 @@ export default function GradeEntryTab({ courseId, configVersion, onGoToConfig, o
                               )}
                             </Box>
                           </Tooltip>
+                          {cell.history?.length > 0 && (
+                            <Box component="span" sx={{ ml: 0.25 }}>
+                              <ChangeInfo history={cell.history} size={14} label={c.name} />
+                            </Box>
+                          )}
                         </TableCell>
                       );
                     })}

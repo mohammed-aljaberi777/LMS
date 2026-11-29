@@ -90,6 +90,11 @@ export async function adminCorrectStudent(courseId, studentId, cells, reason) {
   return data;
 }
 
+export async function listRecentCorrections(limit = 50) {
+  const { data } = await api.get("/admin/grade-corrections/log", { params: { limit } });
+  return data;
+}
+
 /** Parse a typed mark: "" → empty, "EX" → excused, number → checked against max. */
 export function parseMark(raw, maxScore) {
   const t = String(raw ?? "").trim();

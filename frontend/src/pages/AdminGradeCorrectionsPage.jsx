@@ -22,9 +22,10 @@ import {
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
 import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
+import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
 
-import { apiError, listPublishedGradebooks } from "../api/gradebooks";
-import { EmptyState, PageHeader, PageSkeleton } from "../components/ui";
+import { apiError, listPublishedGradebooks, listRecentCorrections } from "../api/gradebooks";
+import { EmptyState, PageHeader, PageSkeleton, Section } from "../components/ui";
 
 export default function AdminGradeCorrectionsPage() {
   const navigate = useNavigate();
@@ -32,12 +33,14 @@ export default function AdminGradeCorrectionsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState("");
+  const [recent, setRecent] = useState([]);
 
   useEffect(() => {
     listPublishedGradebooks()
       .then(setBooks)
       .catch((err) => setError(apiError(err, "Could not load published gradebooks.")))
       .finally(() => setLoading(false));
+    listRecentCorrections(20).then(setRecent).catch(() => {});
   }, []);
 
   if (loading) return <PageSkeleton variant="list" />;
@@ -119,6 +122,35 @@ export default function AdminGradeCorrectionsPage() {
             </List>
           </Paper>
         </>
+      )}
+
+      {/* ---------- recent corrections ---------- */}
+      {recent.length > 0 && (
+        <Section title="Recent corrections" icon={<HistoryRoundedIcon color="primary" />} flush sx={{ mt: 3 }}>
+          <List disablePadding>
+            {recent.map((e, i) => (
+              <ListItemButton
+                key={i}
+                divider={i < recent.length - 1}
+                onClick={() => navigate(`/admin/grade-corrections/${e.course_id}`)}
+                sx={{ py: 1.25, display: "block" }}
+              >
+                <Stack direction="row" spacing={1} sx={{ alignItems: "baseline", flexWrap: "wrap", gap: 0.5 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{e.student_name}</Typography>
+                  <Typography variant="caption" sx={{ color: "text.secondary" }}>
+                    {e.course_title} · {e.item ?? (e.action === "incomplete_resolved" ? "Incomplete finalised" : "Final result")}
+                  </Typography>
+                  <Typography variant="body2" sx={{ ml: "auto !important", fontWeight: 600 }}>
+                    {e.old_value ?? "empty"} → {e.new_value ?? "empty"}
+                  </Typography>
+                </Stack>
+                <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>
+                  {new Date(e.changed_at).toLocaleString()} · {e.actor_name}{e.reason ? ` · "${e.reason}"` : ""}
+                </Typography>
+              </ListItemButton>
+            ))}
+          </List>
+        </Section>
       )}
     </Box>
   );

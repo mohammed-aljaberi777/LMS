@@ -23,6 +23,7 @@ import FlagRoundedIcon from "@mui/icons-material/FlagRounded";
 import { apiError, getMyCourseGrades } from "../api/gradebooks";
 import { BackLink, EmptyState, PageHeader, PageSkeleton, Section } from "../components/ui";
 import GradeSimulator from "../components/grades/GradeSimulator";
+import ChangeInfo from "../components/grades/ChangeInfo";
 import WhatDoINeed from "../components/grades/WhatDoINeed";
 
 const fmt = (n) => (n == null ? "—" : Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
@@ -68,6 +69,15 @@ function ResultCard({ data }) {
                 Official result · published {r.published_at ? new Date(r.published_at).toLocaleDateString() : ""}
               </Typography>
             </Stack>
+            {r.history?.length > 0 && (
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: "center", mt: 1 }}>
+                <ChangeInfo history={r.history} label="Your result" />
+                <Typography variant="body2" sx={{ color: "info.main" }}>
+                  Corrected on {new Date(r.history[0].changed_at).toLocaleDateString()}: {r.history[0].old_value} → {r.history[0].new_value}
+                  {r.history[0].reason ? ` · ${r.history[0].reason}` : ""}
+                </Typography>
+              </Stack>
+            )}
           </Box>
         </Stack>
       </Paper>
@@ -117,9 +127,12 @@ function ItemRow({ item, passMark }) {
         {item.status === "graded" && (
           <>
             <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "baseline" }}>
-              <Typography variant="body1" sx={{ fontWeight: 700 }}>
-                {fmt(item.value)} / {fmt(item.max_score)}
-              </Typography>
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
+                <Typography variant="body1" sx={{ fontWeight: 700 }}>
+                  {fmt(item.value)} / {fmt(item.max_score)}
+                </Typography>
+                <ChangeInfo history={item.history} label={item.name} />
+              </Stack>
               <Typography variant="caption" sx={{ color: "text.secondary" }}>
                 +{fmt(contribution)} of {fmt(item.weight)} pts
               </Typography>
@@ -132,7 +145,12 @@ function ItemRow({ item, passMark }) {
             />
           </>
         )}
-        {item.status === "excused" && <Chip size="small" label="Excused" sx={{ fontWeight: 600 }} />}
+        {item.status === "excused" && (
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
+            <Chip size="small" label="Excused" sx={{ fontWeight: 600 }} />
+            <ChangeInfo history={item.history} label={item.name} />
+          </Stack>
+        )}
         {item.status === "not_graded" && (
           <Typography variant="body2" sx={{ color: "text.secondary" }}>
             No mark recorded

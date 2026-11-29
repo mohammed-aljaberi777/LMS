@@ -33,6 +33,8 @@ import GradingRoundedIcon from "@mui/icons-material/GradingRounded";
 import QuizRoundedIcon from "@mui/icons-material/QuizRounded";
 import ForumRoundedIcon from "@mui/icons-material/ForumRounded";
 import ChatBubbleRoundedIcon from "@mui/icons-material/ChatBubbleRounded";
+import WorkspacePremiumRoundedIcon from "@mui/icons-material/WorkspacePremiumRounded";
+import PublishedWithChangesRoundedIcon from "@mui/icons-material/PublishedWithChangesRounded";
 
 import { useAuth } from "../auth/AuthContext";
 import { listCourses } from "../api/courses";
@@ -57,6 +59,9 @@ const NOTIF_ICON = {
   new_quiz: QuizRoundedIcon,
   forum_thread: ForumRoundedIcon,
   forum_reply: ChatBubbleRoundedIcon,
+  grade_published: GradingRoundedIcon,
+  final_grades: WorkspacePremiumRoundedIcon,
+  grade_corrected: PublishedWithChangesRoundedIcon,
 };
 
 function greeting() {

@@ -40,6 +40,8 @@ import GradingRoundedIcon from "@mui/icons-material/GradingRounded";
 import QuizRoundedIcon from "@mui/icons-material/QuizRounded";
 import ForumRoundedIcon from "@mui/icons-material/ForumRounded";
 import ChatBubbleRoundedIcon from "@mui/icons-material/ChatBubbleRounded";
+import WorkspacePremiumRoundedIcon from "@mui/icons-material/WorkspacePremiumRounded";
+import PublishedWithChangesRoundedIcon from "@mui/icons-material/PublishedWithChangesRounded";
 
 import {
   listMyNotifications,
@@ -88,6 +90,21 @@ const TYPE_META = {
     Icon: ChatBubbleRoundedIcon,
     color: "info.main",
     label: "Reply",
+  },
+  grade_published: {
+    Icon: GradingRoundedIcon,
+    color: "success.main",
+    label: "Grade",
+  },
+  final_grades: {
+    Icon: WorkspacePremiumRoundedIcon,
+    color: "primary.main",
+    label: "Final grade",
+  },
+  grade_corrected: {
+    Icon: PublishedWithChangesRoundedIcon,
+    color: "warning.main",
+    label: "Grade update",
   },
 };
 

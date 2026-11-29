@@ -6,7 +6,7 @@ notify_course_students() -> fan-out to every student enrolled in a course.
              instructor forum threads.
 
 notify_user() -> a single notification for one specific user.
-    Used by: grading, forum replies, accepted answers.
+    Used by: grading, forum replies, accepted answers, gradebook changes.
 
 Both accept an optional `link` (a frontend path like "/forum/threads/abc")
 so clicking the notification opens the exact page, not just the course.
@@ -31,6 +31,9 @@ NotificationType = Literal[
     "new_quiz",
     "forum_thread",
     "forum_reply",
+    "grade_published",   # an assessment's marks became visible / a visible mark changed
+    "final_grades",      # final results published
+    "grade_corrected",   # admin corrected a published result
 ]
 
 

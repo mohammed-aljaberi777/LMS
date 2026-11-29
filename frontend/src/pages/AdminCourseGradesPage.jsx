@@ -35,6 +35,7 @@ import EditNoteRoundedIcon from "@mui/icons-material/EditNoteRounded";
 import { letterFor } from "../api/grading";
 import { adminCorrectStudent, apiError, computeFinal, getGradebook, parseMark } from "../api/gradebooks";
 import { BackLink, PageHeader, PageSkeleton } from "../components/ui";
+import ChangeInfo from "../components/grades/ChangeInfo";
 
 const fmt = (n) => (n == null ? "—" : Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
 const cellText = (c) => (c?.excused ? "EX" : c?.value == null ? "" : fmt(c.value));
@@ -279,10 +280,18 @@ export default function AdminCourseGradesPage() {
                   {data.components.map((c) => (
                     <TableCell key={c.id} align="center">
                       {cellText(s.cells[c.id]) || <Typography component="span" variant="caption" sx={{ color: "text.disabled" }}>—</Typography>}
+                      {s.cells[c.id]?.history?.length > 0 && (
+                        <Box component="span" sx={{ ml: 0.5 }}>
+                          <ChangeInfo history={s.cells[c.id].history} size={14} label={c.name} />
+                        </Box>
+                      )}
                     </TableCell>
                   ))}
                   <TableCell align="center">
-                    <ResultChip incomplete={s.incomplete} letter={s.result.letter} percent={s.result.final_percent} passMark={data.pass_mark} />
+                    <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", justifyContent: "center" }}>
+                      <ResultChip incomplete={s.incomplete} letter={s.result.letter} percent={s.result.final_percent} passMark={data.pass_mark} />
+                      <ChangeInfo history={s.result_history} size={15} label="Result" />
+                    </Stack>
                   </TableCell>
                   <TableCell align="right">
                     {published && (

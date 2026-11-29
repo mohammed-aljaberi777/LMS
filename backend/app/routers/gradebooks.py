@@ -45,6 +45,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from app.core.dependencies import get_current_user, require_admin, require_instructor
 from app.database import (
     assignments_collection,
+    grade_audit_logs_collection,
     courses_collection,
     enrollments_collection,
     grade_records_collection,
@@ -57,8 +58,10 @@ from app.models.grading import (
     AnalyticsResponse,
     AtRiskStudent,
     CellOut,
+    ChangeOut,
     ComponentStats,
     ComponentOut,
+    CorrectionLogEntry,
     CorrectionRequest,
     ComponentPublishRequest,
     GradebookConfigResponse,
@@ -81,6 +84,7 @@ from app.models.grading import (
     StudentRow,
 )
 from app.services.audit import cell_label, log_grade_event
+from app.services.notifications import notify_course_students, notify_user
 from app.services.grading import compute_final, get_grading_settings, letter_for, linked_cell
 
 router = APIRouter(tags=["gradebooks"])
@@ -440,6 +444,38 @@ async def _linked_data(
     return assignments, submissions
 
 
+MARK_ACTIONS = ["mark_changed", "admin_correction"]
+RESULT_ACTIONS = ["result_corrected", "incomplete_resolved"]
+
+
+async def _history(
+    course_oid: ObjectId, student_id: Optional[ObjectId] = None, for_student: bool = False
+) -> tuple[dict[tuple[str, str], list[ChangeOut]], dict[str, list[ChangeOut]]]:
+    """
+    Recorded changes for a course (optionally one student), newest first.
+    Returns ({(student_id, component_id): [...]}, {student_id: [...result changes]}).
+    Students don't see who made the change — only the role.
+    """
+    query: dict[str, Any] = {"course_id": course_oid, "action": {"$in": MARK_ACTIONS + RESULT_ACTIONS}}
+    if student_id is not None:
+        query["student_id"] = student_id
+    marks: dict[tuple[str, str], list[ChangeOut]] = {}
+    results: dict[str, list[ChangeOut]] = {}
+    for log in await grade_audit_logs_collection.find(query).sort("created_at", -1).to_list(None):
+        ch = ChangeOut(
+            old_value=log.get("old_value"), new_value=log.get("new_value"), reason=log.get("reason"),
+            changed_at=_utc(log["created_at"]),
+            actor_name=None if for_student else log.get("actor_name"),
+            actor_role=log.get("actor_role"),
+        )
+        sid = str(log.get("student_id"))
+        if log["action"] in MARK_ACTIONS and log.get("component_id"):
+            marks.setdefault((sid, log["component_id"]), []).append(ch)
+        elif log["action"] in RESULT_ACTIONS:
+            results.setdefault(sid, []).append(ch)
+    return marks, results
+
+
 async def _build_gradebook(
     course: dict[str, Any], gradebook: dict[str, Any], user: dict[str, Any]
 ) -> GradebookResponse:
@@ -505,6 +541,13 @@ async def _build_gradebook(
                 incomplete_reason=rec.get("incomplete_reason"),
             )
         )
+
+    # Attach the change history (published marks + admin corrections).
+    mark_hist, result_hist = await _history(course["_id"])
+    for row in rows:
+        for cid, cell in row.cells.items():
+            cell.history = mark_hist.get((row.student_id, cid), [])
+        row.result_history = result_hist.get(row.student_id, [])
 
     graded = await _components_with_grades(course["_id"], [c["id"] for c in comps])
     return GradebookResponse(
@@ -640,6 +683,12 @@ async def save_grades(
 
     for a in audit:
         await log_grade_event(course_id=course["_id"], action="mark_changed", actor=user, **a)
+        await notify_user(
+            a["student"]["_id"], "grade_published",
+            f"Your {a['component']['name']} mark in {course['title']} was updated "
+            f"({a['old_value'] or 'empty'} → {a['new_value'] or 'empty'}).",
+            course_id=course["_id"], link=f"/my-grades/{course['_id']}",
+        )
 
     await gradebooks_collection.update_one({"_id": gradebook["_id"]}, {"$set": {"grades_updated_at": now}})
     return await _build_gradebook(course, gradebook, user)
@@ -778,7 +827,17 @@ async def publish_component(
         {"$set": {"components.$.is_published": payload.publish}},
     )
     if payload.publish and not comp.get("is_published"):
+        # Notify only the FIRST time this item is shown (hide → show again stays quiet).
+        shown_before = await grade_audit_logs_collection.find_one(
+            {"course_id": course["_id"], "action": "item_published", "component_id": comp["id"]}, {"_id": 1}
+        )
         await log_grade_event(course_id=course["_id"], action="item_published", actor=user, component=comp)
+    if payload.publish and not comp.get("is_published") and not shown_before:
+        await notify_course_students(
+            course["_id"], "grade_published",
+            f"{comp['name']} marks are now available for {course['title']}.",
+            link=f"/my-grades/{course['_id']}",
+        )
     gradebook = await gradebooks_collection.find_one({"_id": gradebook["_id"]})
     return await _build_gradebook(course, gradebook, user)
 
@@ -966,7 +1025,7 @@ async def publish_final_grades(
             {
                 "$set": {
                     "final": {
-                        "cells": {cid: cell.model_dump() for cid, cell in s.cells.items()},
+                        "cells": {cid: cell.model_dump(exclude={"history"}) for cid, cell in s.cells.items()},
                         "result": result,
                         "passed": passed,
                         "points": None if s.incomplete else points.get(s.result.letter),
@@ -995,6 +1054,11 @@ async def publish_final_grades(
         },
     )
     await log_grade_event(course_id=course["_id"], action="final_published", actor=user)
+    await notify_course_students(
+        course["_id"], "final_grades",
+        f"Your teacher has published your final grade for {course['title']}.",
+        link=f"/my-grades/{course['_id']}",
+    )
     return await review_gradebook(course_id, user)
 
 
@@ -1113,13 +1177,20 @@ async def get_my_course_grades(
     record = await grade_records_collection.find_one({"course_id": course["_id"], "student_id": user["_id"]}) or {}
     cells = await _my_cells(gradebook, user["_id"], record)
     items = _my_items(comps, cells)
+    mark_hist, result_hist = await _history(course["_id"], user["_id"], for_student=True)
+    for item in items:
+        if item.status != "hidden":
+            item.history = mark_hist.get((str(user["_id"]), item.id), [])
+    result = _my_result(gradebook, record)
+    if result is not None:
+        result.history = result_hist.get(str(user["_id"]), [])
     return MyCourseGrades(
         course_id=str(course["_id"]),
         course_title=course["title"],
         instructor_name=(instructor or {}).get("name"),
         status=gradebook.get("status", "draft"),
         items=items,
-        result=_my_result(gradebook, record),
+        result=result,
         scale=gradebook.get("published_scale") or settings["scale"],
         pass_mark=gradebook.get("published_pass_mark", settings["pass_mark"]),
         visible_count=sum(1 for i in items if i.status != "hidden"),
@@ -1240,7 +1311,7 @@ async def admin_correct_student(
             excused=ch.excused,
             source="override" if comp["source"] == "assignments" else "manual",
             reason=payload.reason,
-        ).model_dump()
+        ).model_dump(exclude={"history"})
         changed.append((comp, old_label, new_label))
 
     if not changed:
@@ -1298,6 +1369,13 @@ async def admin_correct_student(
             component=comp, old_value=old_label, new_value=new_label, reason=payload.reason,
         )
     old_res, new_res = _result_label(old_final), _result_label(final)
+    await notify_user(
+        sid, "grade_corrected",
+        (f"Your final result for {course['title']} is now available: {new_res}."
+         if was_incomplete and not final["incomplete"]
+         else f"Your grades in {course['title']} were corrected by the administration."),
+        course_id=course["_id"], link=f"/my-grades/{course['_id']}",
+    )
     if old_res != new_res:
         await log_grade_event(
             course_id=course["_id"],
@@ -1434,3 +1512,44 @@ async def gradebook_analytics(
         components=comp_stats,
         at_risk=at_risk,
     )
+
+
+
+# ============================================================
+# Step 11 — Recent corrections (admin)
+# ============================================================
+
+@router.get(
+    "/admin/grade-corrections/log",
+    response_model=list[CorrectionLogEntry],
+    summary="Admin: the most recent corrections to published results",
+)
+async def recent_corrections(
+    _admin: Annotated[dict[str, Any], Depends(require_admin)],
+    limit: int = 50,
+) -> list[CorrectionLogEntry]:
+    limit = max(1, min(limit, 200))
+    logs = await grade_audit_logs_collection.find(
+        {"action": {"$in": ["admin_correction"] + RESULT_ACTIONS}}
+    ).sort("created_at", -1).limit(limit).to_list(None)
+    titles = {
+        c["_id"]: c["title"]
+        for c in await courses_collection.find(
+            {"_id": {"$in": list({l["course_id"] for l in logs})}}, {"title": 1}
+        ).to_list(None)
+    }
+    return [
+        CorrectionLogEntry(
+            course_id=str(l["course_id"]),
+            course_title=titles.get(l["course_id"], "Deleted course"),
+            student_name=l.get("student_name"),
+            item=l.get("component_name"),
+            old_value=l.get("old_value"),
+            new_value=l.get("new_value"),
+            reason=l.get("reason"),
+            action=l["action"],
+            actor_name=l.get("actor_name"),
+            changed_at=_utc(l["created_at"]),
+        )
+        for l in logs
+    ]

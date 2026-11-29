@@ -30,9 +30,10 @@ import {
   Typography,
 } from "@mui/material";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
+import BadgeRoundedIcon from "@mui/icons-material/BadgeRounded";
 
 import { useAuth } from "../auth/AuthContext";
-import { listUsers, updateUserRole } from "../api/users";
+import { listUsers, updateUserName, updateUserRole } from "../api/users";
 import { PageSkeleton } from "../components/ui";
 
 function initialsFromName(name = "") {
@@ -65,6 +66,8 @@ export default function AdminUsersPage() {
   const [newRole, setNewRole] = useState("student");
   const [submitting, setSubmitting] = useState(false);
   const [snack, setSnack] = useState(null);
+  const [nameTarget, setNameTarget] = useState(null); // user whose name is being corrected
+  const [nameDraft, setNameDraft] = useState("");
 
   useEffect(() => {
     listUsers()
@@ -106,6 +109,25 @@ export default function AdminUsersPage() {
     }
   }
 
+  async function handleSaveName() {
+    const v = nameDraft.trim().replace(/\s+/g, " ");
+    if (v.length < 2 || v.length > 80) {
+      setSnack({ severity: "error", message: "Name must be 2-80 characters." });
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const updated = await updateUserName(nameTarget.id, v);
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      setSnack({ severity: "success", message: `Name updated to "${updated.name}".` });
+      setNameTarget(null);
+    } catch (err) {
+      setSnack({ severity: "error", message: err.response?.data?.detail || "Failed to update name." });
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   if (loading) {
     return (
       <PageSkeleton variant="list" />
@@ -118,8 +140,8 @@ export default function AdminUsersPage() {
         User Management
       </Typography>
       <Typography sx={{ color: "text.secondary", mb: 3 }}>
-        View all registered users and promote students to instructors (or back).
-        Admin accounts cannot be edited here.
+        View all registered users, correct names, and promote students to
+        instructors (or back). Users can't change their own names — only you can.
       </Typography>
 
       {error && (
@@ -201,6 +223,16 @@ export default function AdminUsersPage() {
                       </Typography>
                     </TableCell>
                     <TableCell align="right">
+                      <Tooltip title="Correct name">
+                        <IconButton
+                          onClick={() => {
+                            setNameTarget(u);
+                            setNameDraft(u.name);
+                          }}
+                        >
+                          <BadgeRoundedIcon />
+                        </IconButton>
+                      </Tooltip>
                       {isAdmin ? (
                         <Tooltip title="Admin accounts cannot be edited">
                           <span>
@@ -224,6 +256,36 @@ export default function AdminUsersPage() {
           </Table>
         </TableContainer>
       </Paper>
+
+      {/* ---------- Correct name dialog ---------- */}
+      <Dialog open={Boolean(nameTarget)} onClose={() => !submitting && setNameTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>Correct name</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2} sx={{ pt: 1 }}>
+            <Typography variant="body2" sx={{ color: "text.secondary" }}>
+              {nameTarget?.email}
+            </Typography>
+            <TextField
+              label="Full name"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              autoFocus
+              fullWidth
+              slotProps={{ htmlInput: { maxLength: 80 } }}
+              onKeyDown={(e) => e.key === "Enter" && handleSaveName()}
+            />
+            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+              The new name appears everywhere — course lists, gradebooks and the forum.
+            </Typography>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setNameTarget(null)} disabled={submitting}>Cancel</Button>
+          <Button variant="contained" onClick={handleSaveName} disabled={submitting || nameDraft.trim() === nameTarget?.name}>
+            {submitting ? <CircularProgress size={20} color="inherit" /> : "Save"}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* ---------- Edit role dialog ---------- */}
       <Dialog open={Boolean(editTarget)} onClose={closeEdit} maxWidth="xs" fullWidth>
