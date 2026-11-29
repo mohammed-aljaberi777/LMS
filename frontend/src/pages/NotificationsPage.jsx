@@ -42,6 +42,7 @@ import ForumRoundedIcon from "@mui/icons-material/ForumRounded";
 import ChatBubbleRoundedIcon from "@mui/icons-material/ChatBubbleRounded";
 import WorkspacePremiumRoundedIcon from "@mui/icons-material/WorkspacePremiumRounded";
 import PublishedWithChangesRoundedIcon from "@mui/icons-material/PublishedWithChangesRounded";
+import AccountTreeRoundedIcon from "@mui/icons-material/AccountTreeRounded";
 
 import {
   listMyNotifications,
@@ -105,6 +106,11 @@ const TYPE_META = {
     Icon: PublishedWithChangesRoundedIcon,
     color: "warning.main",
     label: "Grade update",
+  },
+  new_project: {
+    Icon: AccountTreeRoundedIcon,
+    color: "secondary.main",
+    label: "Project",
   },
 };
 

@@ -1,0 +1,342 @@
+"""
+Course projects (individual, pairs or groups) — models.
+
+Step A1: the project itself + its milestones.
+  - Team size min..max:  1..1 = individual, 2..2 = pairs, 3..5 = groups, ...
+  - Formation: students choose ("self"), teacher assigns ("teacher"), or random.
+  - Topics (optional, can be combined):
+      * the teacher lists topics; picking opens at a set time; each topic has a
+        capacity (1 = only one team, 2+ = can be repeated) — set in step A3;
+      * teams may propose their own idea — the teacher must approve it, and a
+        team can't submit any milestone until its topic is approved.
+  - Milestones: e.g. Proposal → Progress report → Final submission.
+"""
+
+from datetime import datetime
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+TeamFormation = Literal["self", "teacher", "random"]
+
+
+class MilestoneIn(BaseModel):
+    id: Optional[str] = None  # existing milestone id (kept on edit); None = new
+    title: str = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = Field(None, max_length=1000)
+    due_date: datetime
+    max_points: float = Field(100, gt=0, le=1000)
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("Milestone title cannot be empty.")
+        return v
+
+
+class _ProjectFields(BaseModel):
+    """Shared validation for create + full edit."""
+
+    title: str = Field(..., min_length=3, max_length=120)
+    description: str = Field(..., min_length=1, max_length=5000)
+    team_min: int = Field(1, ge=1, le=10)
+    team_max: int = Field(1, ge=1, le=10)
+    formation: TeamFormation = "self"
+    teams_lock_at: Optional[datetime] = None  # after this, teams can't change
+    topics_enabled: bool = False
+    topics_open_at: Optional[datetime] = None  # topic race starts at this moment
+    allow_custom_topics: bool = False          # teams can propose their own idea (needs approval)
+    milestones: list[MilestoneIn] = Field(..., min_length=1, max_length=10)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.team_max < self.team_min:
+            raise ValueError("Maximum team size can't be smaller than the minimum.")
+        if self.team_max == 1:
+            self.formation = "self"  # individual: everyone is their own team
+        titles = [m.title.lower() for m in self.milestones]
+        if len(set(titles)) != len(titles):
+            raise ValueError("Two milestones have the same title.")
+        if not self.topics_enabled:
+            self.topics_open_at = None
+        return self
+
+
+class ProjectCreate(_ProjectFields):
+    is_published: bool = False
+
+
+class ProjectUpdate(_ProjectFields):
+    """PATCH sends the full project (simpler + keeps milestone ids)."""
+
+    is_published: bool = False
+
+
+# ============================================================
+# Step A2 — Teams
+# ============================================================
+
+class TeamCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=50)
+
+    @field_validator("name")
+    @classmethod
+    def _clean(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("Team name must be at least 2 characters.")
+        return v
+
+
+class TeamJoin(BaseModel):
+    invite_code: str = Field(..., min_length=4, max_length=12)
+
+
+class TeacherTeamCreate(TeamCreate):
+    member_ids: list[str] = Field(default_factory=list, max_length=10)
+
+
+class MoveStudent(BaseModel):
+    student_id: str
+    team_id: Optional[str] = None  # None = remove from any team (unassigned)
+
+
+class LockTeams(BaseModel):
+    locked: bool
+
+
+class TeamMemberOut(BaseModel):
+    id: str
+    name: str
+    email: str
+    is_leader: bool
+
+
+class TeamOut(BaseModel):
+    id: str
+    name: str
+    members: list[TeamMemberOut]
+    member_count: int
+    is_full: bool
+    below_min: bool
+    invite_code: Optional[str] = None  # only for members (self-formed teams) and the teacher
+
+
+class StudentOut(BaseModel):
+    id: str
+    name: str
+    email: str
+
+
+class TeamsResponse(BaseModel):
+    project_id: str
+    is_individual: bool
+    formation: TeamFormation
+    team_min: int
+    team_max: int
+    locked: bool
+    lock_reason: Optional[str] = None
+    can_manage: bool
+    can_self_organize: bool         # student may create / join / leave right now
+    my_team_id: Optional[str] = None
+    teams: list[TeamOut]
+    unassigned: list[StudentOut] = []  # teacher only
+
+
+# ============================================================
+# Step A3 — Topics (race + own ideas)
+# ============================================================
+
+class TopicIn(BaseModel):
+    title: str = Field(..., min_length=2, max_length=120)
+    description: Optional[str] = Field(None, max_length=1000)
+    capacity: int = Field(1, ge=1, le=50)  # how many teams may take it (1 = exclusive)
+
+    @field_validator("title")
+    @classmethod
+    def _clean(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("Topic title must be at least 2 characters.")
+        return v
+
+
+class TopicsBulkCreate(BaseModel):
+    topics: list[TopicIn] = Field(..., min_length=1, max_length=100)
+
+
+class TopicUpdate(TopicIn):
+    pass
+
+
+class ProposalIn(BaseModel):
+    title: str = Field(..., min_length=3, max_length=120)
+    description: str = Field(..., min_length=10, max_length=2000)
+
+
+class ProposalReview(BaseModel):
+    approve: bool
+    comment: Optional[str] = Field(None, max_length=1000)
+
+
+class LockTopics(BaseModel):
+    locked: bool
+
+
+class TopicOut(BaseModel):
+    id: str
+    title: str
+    description: Optional[str] = None
+    capacity: int
+    taken_count: int
+    spots_left: int
+    taken_by: list[str]       # team names
+    is_mine: bool
+
+
+class ProposalOut(BaseModel):
+    id: str
+    title: str
+    description: str
+    status: Literal["pending", "approved", "rejected", "withdrawn"]
+    review_comment: Optional[str] = None
+    team_id: str
+    team_name: str
+    created_at: datetime
+    reviewed_at: Optional[datetime] = None
+
+
+class MyTopicOut(BaseModel):
+    id: str
+    title: str
+    description: Optional[str] = None
+    kind: Literal["listed", "proposal"]
+
+
+class TopicsResponse(BaseModel):
+    project_id: str
+    topics_enabled: bool
+    allow_custom_topics: bool
+    is_open: bool                 # race started (or no start time)
+    opens_at: Optional[datetime] = None
+    server_now: datetime          # lets the browser fix its clock for the countdown
+    locked: bool                  # teacher froze topic choices
+    can_manage: bool
+    my_team_id: Optional[str] = None
+    my_team_name: Optional[str] = None
+    my_topic: Optional[MyTopicOut] = None
+    my_proposals: list[ProposalOut] = []
+    can_claim: bool               # student: has a team, no topic, race open, not locked
+    can_propose: bool
+    topics: list[TopicOut]
+    proposals: list[ProposalOut] = []        # teacher: every proposal
+    teams_without_topic: list[str] = []      # teacher: team names
+
+
+# ============================================================
+# Step A4 — Milestone submissions
+# ============================================================
+
+class SubFileOut(BaseModel):
+    id: str
+    filename: str
+    size: int
+
+
+class SubmissionOut(BaseModel):
+    id: str
+    team_id: str
+    team_name: str
+    milestone_id: str
+    files: list[SubFileOut]
+    note: Optional[str] = None
+    submitted_by_name: Optional[str] = None
+    submitted_at: datetime
+    is_late: bool
+    version: int
+    grade: Optional[float] = None
+    feedback: Optional[str] = None
+    graded_at: Optional[datetime] = None
+    no_submission: bool = False  # teacher graded a team that never submitted
+
+
+MilestoneState = Literal["open", "submitted", "late", "graded", "overdue"]
+
+
+class MilestoneStatusOut(BaseModel):
+    milestone: "MilestoneOut"
+    state: MilestoneState
+    submission: Optional[SubmissionOut] = None
+    can_submit: bool
+    blocked_reason: Optional[str] = None
+
+
+class MySubmissionsResponse(BaseModel):
+    team_id: Optional[str] = None
+    team_name: Optional[str] = None
+    topic_title: Optional[str] = None
+    requires_topic: bool
+    milestones: list[MilestoneStatusOut]
+    earned_points: float = 0      # sum of grades received so far
+    graded_max_points: float = 0  # max points of the milestones graded so far
+    total_max_points: float = 0   # max points of the whole project
+
+
+class TeamSubmissionsRow(BaseModel):
+    team_id: str
+    team_name: str
+    members: list[str]
+    topic_title: Optional[str] = None
+    cells: dict[str, Optional[SubmissionOut]]  # milestone_id -> submission
+    earned_points: float = 0
+    graded_count: int = 0
+
+
+class TeacherSubmissionsResponse(BaseModel):
+    milestones: list["MilestoneOut"]
+    teams: list[TeamSubmissionsRow]
+    total_max_points: float = 0
+
+
+class ProjectGradeIn(BaseModel):
+    """Grade a team's milestone (works even when the team submitted nothing)."""
+
+    grade: float = Field(..., ge=0)
+    feedback: Optional[str] = Field(None, max_length=2000)
+
+
+class MilestoneOut(BaseModel):
+    id: str
+    title: str
+    description: Optional[str] = None
+    due_date: datetime
+    max_points: float
+
+
+class ProjectResponse(BaseModel):
+    id: str
+    course_id: str
+    course_title: str
+    title: str
+    description: str
+    team_min: int
+    team_max: int
+    is_individual: bool
+    formation: TeamFormation
+    teams_lock_at: Optional[datetime] = None
+    topics_enabled: bool
+    topics_open_at: Optional[datetime] = None
+    allow_custom_topics: bool = False
+    requires_topic: bool = False  # true if topics are used at all → approved topic needed before submitting
+    milestones: list[MilestoneOut]
+    is_published: bool
+    created_at: datetime
+    published_at: Optional[datetime] = None
+    can_manage: bool  # the course owner
+
+
+# Resolve forward references used before MilestoneOut was defined.
+MilestoneStatusOut.model_rebuild()
+TeacherSubmissionsResponse.model_rebuild()

@@ -34,6 +34,7 @@ NotificationType = Literal[
     "grade_published",   # an assessment's marks became visible / a visible mark changed
     "final_grades",      # final results published
     "grade_corrected",   # admin corrected a published result
+    "new_project",       # a course project was published
 ]
 
 

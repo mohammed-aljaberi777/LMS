@@ -41,6 +41,7 @@ import AdminGradingScalePage from "./pages/AdminGradingScalePage";
 import GradesPage from "./pages/GradesPage";
 import GradebookPage from "./pages/GradebookPage";
 import MyCourseGradesPage from "./pages/MyCourseGradesPage";
+import ProjectPage from "./pages/ProjectPage";
 import AdminGradeCorrectionsPage from "./pages/AdminGradeCorrectionsPage";
 import AdminCourseGradesPage from "./pages/AdminCourseGradesPage";
 
@@ -75,6 +76,7 @@ export default function App() {
           <Route path="/grades" element={<GradesPage />} />
           <Route path="/courses/:courseId/grades" element={<GradebookPage />} />
           <Route path="/my-grades/:courseId" element={<MyCourseGradesPage />} />
+          <Route path="/projects/:projectId" element={<ProjectPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/admin/users" element={<AdminUsersPage />} />

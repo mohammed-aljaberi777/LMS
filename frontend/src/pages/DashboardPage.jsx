@@ -35,6 +35,7 @@ import ForumRoundedIcon from "@mui/icons-material/ForumRounded";
 import ChatBubbleRoundedIcon from "@mui/icons-material/ChatBubbleRounded";
 import WorkspacePremiumRoundedIcon from "@mui/icons-material/WorkspacePremiumRounded";
 import PublishedWithChangesRoundedIcon from "@mui/icons-material/PublishedWithChangesRounded";
+import AccountTreeRoundedIcon from "@mui/icons-material/AccountTreeRounded";
 
 import { useAuth } from "../auth/AuthContext";
 import { listCourses } from "../api/courses";
@@ -62,6 +63,7 @@ const NOTIF_ICON = {
   grade_published: GradingRoundedIcon,
   final_grades: WorkspacePremiumRoundedIcon,
   grade_corrected: PublishedWithChangesRoundedIcon,
+  new_project: AccountTreeRoundedIcon,
 };
 
 function greeting() {

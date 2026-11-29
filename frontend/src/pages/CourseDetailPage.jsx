@@ -54,6 +54,7 @@ import LiveSessionList from "../components/LiveSessionList";
 import CreateLiveSessionDialog from "../components/CreateLiveSessionDialog";
 import CourseQuizzesSection from "../components/CourseQuizzesSection";
 import CourseForumPreview from "../components/CourseForumPreview";
+import CourseProjectsSection from "../components/projects/CourseProjectsSection";
 import { postAnnouncement } from "../api/notifications";
 import {
   createLiveSession,
@@ -376,6 +377,13 @@ export default function CourseDetailPage() {
 
       {/* ---------- Quizzes ---------- */}
       <CourseQuizzesSection
+        courseId={course.id}
+        isOwner={Boolean(isOwner)}
+        canView={Boolean(canSeeMaterials && !accessDenied)}
+      />
+
+      {/* ---------- Projects ---------- */}
+      <CourseProjectsSection
         courseId={course.id}
         isOwner={Boolean(isOwner)}
         canView={Boolean(canSeeMaterials && !accessDenied)}

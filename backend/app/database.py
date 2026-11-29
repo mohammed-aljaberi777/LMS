@@ -33,6 +33,11 @@ grading_settings_collection = db["grading_settings"]
 gradebooks_collection = db["gradebooks"]        # one per course: items, weights, scale, status
 grade_records_collection = db["grade_records"]  # one per (course, student): the marks
 grade_audit_logs_collection = db["grade_audit_logs"]  # history of important grade changes
+projects_collection = db["projects"]                       # course projects + milestones
+project_teams_collection = db["project_teams"]             # teams (name, leader, invite code, topic)
+project_memberships_collection = db["project_memberships"] # one row per (project, student)
+project_topics_collection = db["project_topics"]           # topics for the topic race
+project_submissions_collection = db["project_submissions"] # one per (team, milestone)
 
 
 async def create_indexes() -> None:
@@ -65,6 +70,16 @@ async def create_indexes() -> None:
         [("course_id", 1), ("student_id", 1)], unique=True
     )
     await grade_audit_logs_collection.create_index([("course_id", 1), ("created_at", -1)])
+    await projects_collection.create_index("course_id")
+    await project_teams_collection.create_index("project_id")
+    await project_teams_collection.create_index("invite_code", unique=True, sparse=True)
+    # A student can be in only ONE team per project — enforced by the database itself.
+    await project_memberships_collection.create_index([("project_id", 1), ("student_id", 1)], unique=True)
+    await project_memberships_collection.create_index("team_id")
+    await project_topics_collection.create_index("project_id")
+    await project_submissions_collection.create_index(
+        [("project_id", 1), ("team_id", 1), ("milestone_id", 1)], unique=True
+    )
 
 
 # Default categories seeded on startup. Idempotent — only inserts missing names.
