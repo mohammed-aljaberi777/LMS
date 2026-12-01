@@ -35,6 +35,8 @@ NotificationType = Literal[
     "final_grades",      # final results published
     "grade_corrected",   # admin corrected a published result
     "new_project",       # a course project was published
+    "session_reminder",  # a class starts soon
+    "session_changed",   # a class was rescheduled or cancelled
 ]
 
 

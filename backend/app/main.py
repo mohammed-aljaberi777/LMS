@@ -5,6 +5,7 @@ Run locally with:
     uvicorn app.main:app --reload
 """
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 
@@ -14,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.database import create_indexes, seed_default_categories
+from app.services.worker import run_worker
 from app.routers import assignments as assignments_router
 from app.routers import auth as auth_router
 from app.routers import categories as categories_router
@@ -23,6 +25,7 @@ from app.routers import forum as forum_router
 from app.routers import grading_settings as grading_settings_router
 from app.routers import gradebooks as gradebooks_router
 from app.routers import projects as projects_router
+from app.routers import emails as emails_router
 from app.routers import live_sessions as live_sessions_router
 from app.routers import materials as materials_router
 from app.routers import me as me_router
@@ -39,9 +42,10 @@ async def lifespan(app: FastAPI):
     os.makedirs(settings.THUMBNAIL_DIR, exist_ok=True)
     await create_indexes()
     await seed_default_categories()
+    worker = asyncio.create_task(run_worker())  # emails (and soon reminders) in the background
     yield
     # ---- shutdown ----
-    # nothing to clean up yet
+    worker.cancel()
 
 
 app = FastAPI(
@@ -67,6 +71,7 @@ app.include_router(forum_router.router)
 app.include_router(grading_settings_router.router)
 app.include_router(gradebooks_router.router)
 app.include_router(projects_router.router)
+app.include_router(emails_router.router)
 app.include_router(me_router.router)
 
 # Static mount for course thumbnails (no auth needed; thumbnails are public).

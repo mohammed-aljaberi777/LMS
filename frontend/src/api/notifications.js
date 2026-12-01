@@ -19,9 +19,11 @@ export async function markAllNotificationsRead() {
   return data;
 }
 
-export async function postAnnouncement(courseId, message) {
+export async function postAnnouncement(courseId, message, { sendEmail = false, subject = null } = {}) {
   const { data } = await api.post(`/courses/${courseId}/announcements`, {
     message,
+    send_email: sendEmail,
+    subject,
   });
   return data;
 }

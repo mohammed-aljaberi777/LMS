@@ -39,6 +39,7 @@ project_memberships_collection = db["project_memberships"] # one row per (projec
 project_topics_collection = db["project_topics"]           # topics for the topic race
 project_submissions_collection = db["project_submissions"] # one per (team, milestone)
 project_peer_reviews_collection = db["project_peer_reviews"] # one per (round, rater, ratee)
+email_outbox_collection = db["email_outbox"]               # every email: queued → sent / skipped / failed
 
 
 async def create_indexes() -> None:
@@ -85,6 +86,8 @@ async def create_indexes() -> None:
         [("round_id", 1), ("rater_id", 1), ("ratee_id", 1)], unique=True
     )
     await project_peer_reviews_collection.create_index("project_id")
+    await email_outbox_collection.create_index([("status", 1), ("next_attempt_at", 1)])
+    await email_outbox_collection.create_index([("created_at", -1)])
 
 
 # Default categories seeded on startup. Idempotent — only inserts missing names.

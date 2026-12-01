@@ -47,18 +47,42 @@ export function AuthProvider({ children }) {
   }, []);
 
   // ---- Actions ----
-  async function login(email, password) {
-    const { data } = await api.post("/auth/login", { email, password });
-    localStorage.setItem(TOKEN_STORAGE_KEY, data.access_token);
+  async function startSession(token) {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
     const me = await api.get("/users/me");
     setUser(me.data);
     navigate("/home");
   }
 
+  async function login(email, password) {
+    try {
+      const { data } = await api.post("/auth/login", { email, password });
+      await startSession(data.access_token);
+    } catch (err) {
+      // Right password, but the email isn't confirmed yet → go to the code page.
+      if (err.response?.status === 403 && err.response?.data?.detail?.code === "email_not_verified") {
+        navigate(`/verify-email?email=${encodeURIComponent(email)}`);
+        return;
+      }
+      throw err;
+    }
+  }
+
   async function register(name, email, password) {
     await api.post("/auth/register", { name, email, password });
-    // Successful register? Log them in immediately so they don't have to type again.
+    // Log in right away; if the email needs confirming, login() opens the code page.
     await login(email, password);
+  }
+
+  /** Confirm the email with the 6-digit code — the server answers with a token (logged in). */
+  async function verifyEmail(email, code) {
+    const { data } = await api.post("/auth/verify-email", { email, code });
+    await startSession(data.access_token);
+  }
+
+  async function resendCode(email) {
+    const { data } = await api.post("/auth/resend-code", { email });
+    return data;
   }
 
   function logout() {
@@ -87,6 +111,8 @@ export function AuthProvider({ children }) {
     loading,
     login,
     register,
+    verifyEmail,
+    resendCode,
     logout,
     refreshUser,
     becomeInstructor,

@@ -4,6 +4,7 @@ Notification endpoints + course announcements.
 GET    /notifications                        -> list my notifications (newest first)
 PATCH  /notifications/{notification_id}/read -> mark one of mine as read
 POST   /courses/{course_id}/announcements    -> instructor sends announcement
+                                             (in-app for everyone; optionally by email too)
 """
 
 from typing import Annotated, Any
@@ -13,8 +14,9 @@ from bson.errors import InvalidId
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.dependencies import get_current_user, require_instructor
-from app.database import courses_collection, notifications_collection
+from app.database import courses_collection, enrollments_collection, notifications_collection, users_collection
 from app.models.notification import AnnouncementCreate, NotificationResponse
+from app.services.email import app_link, is_allowed, queue_many, render
 from app.services.notifications import notify_course_students
 
 
@@ -145,13 +147,33 @@ async def post_announcement(
             detail="You can only announce to courses you own.",
         )
 
+    message = payload.message.strip()
     count = await notify_course_students(
         course_oid,
         "announcement",
-        payload.message.strip(),
+        message,
+        link=f"/courses/{course_id}",
     )
+
+    emailed = skipped = 0
+    if payload.send_email:
+        ids = [e["student_id"] for e in await enrollments_collection.find({"course_id": course_oid}, {"student_id": 1}).to_list(None)]
+        emails = [u["email"] for u in await users_collection.find({"_id": {"$in": ids}}, {"email": 1}).to_list(None) if u.get("email")]
+        skipped = sum(1 for e in emails if not is_allowed(e))
+        subject = (payload.subject or "").strip() or f"New announcement — {course['title']}"
+        html_body, text = render(
+            subject,
+            [f"{instructor.get('name', 'Your teacher')} posted an announcement in {course['title']}:", *[p for p in message.split("\n") if p.strip()]],
+            button=("Open the course", app_link(f"/courses/{course_id}")),
+            footer=f"You receive this email because you're enrolled in {course['title']}. Reply to contact your teacher.",
+        )
+        emailed = await queue_many(emails, f"{course['title']}: {subject}" if payload.subject else subject, html_body, text,
+                                   kind="announcement", meta={"course_id": course_id, "reply_to": instructor.get("email")})
+        emailed -= skipped  # the skipped ones are recorded in the outbox but not delivered
 
     return {
         "message": "Announcement sent.",
         "recipients": count,
+        "emailed": emailed,
+        "email_skipped": skipped,
     }

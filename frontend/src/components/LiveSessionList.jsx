@@ -2,8 +2,10 @@
  * LiveSessionList — renders a list of live sessions for a course.
  *
  * Each row shows: status badge (Upcoming / 🔴 Live Now / Ended), title,
- * scheduled time, provider, and a Join button (or disabled placeholder
- * if too early). Owners also get a delete button.
+ * scheduled time, and either
+ *   - online:    provider + Join button (opens 10 minutes before the start)
+ *   - in person: the location (no Join button)
+ * Owners also get: copy link, new link (auto-generated rooms only), delete.
  */
 
 import {
@@ -16,14 +18,40 @@ import {
   Typography,
 } from "@mui/material";
 import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
+import PlaceRoundedIcon from "@mui/icons-material/PlaceRounded";
+import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
+import AutorenewRoundedIcon from "@mui/icons-material/AutorenewRounded";
+import EditRoundedIcon from "@mui/icons-material/EditRounded";
+import MeetingRoomRoundedIcon from "@mui/icons-material/MeetingRoomRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import VideocamRoundedIcon from "@mui/icons-material/VideocamRounded";
 
 import {
   canJoinNow,
+  getLiveSession,
   providerLabel,
   sessionStatus,
 } from "../api/liveSessions";
+
+/**
+ * Students only receive the link from 10 minutes before the start (the server
+ * hides it until then). If this page was loaded earlier, fetch it on click.
+ * The tab is opened first (synchronously) so pop-up blockers don't block it.
+ */
+async function openSession(s) {
+  if (s.meeting_url) {
+    window.open(s.meeting_url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  const tab = window.open("about:blank", "_blank");
+  try {
+    const fresh = await getLiveSession(s.id);
+    if (fresh.meeting_url && tab) tab.location.href = fresh.meeting_url;
+    else tab?.close();
+  } catch {
+    tab?.close();
+  }
+}
 
 function StatusBadge({ status }) {
   if (status === "live") {
@@ -88,6 +116,9 @@ export default function LiveSessionList({
   sessions,
   isOwner = false,
   onDelete,
+  onRegenerate,
+  onCopied,
+  onEdit,
   emptyMessage = "No live sessions scheduled yet.",
 }) {
   if (!sessions || sessions.length === 0) {
@@ -105,7 +136,10 @@ export default function LiveSessionList({
     <Stack spacing={1.5}>
       {sessions.map((s) => {
         const status = sessionStatus(s);
-        const joinable = canJoinNow(s) && status !== "ended";
+        const inPerson = s.mode === "in_person";
+        // The teacher can open the room any time before the end (join early = be the host);
+        // students only from 10 minutes before the start.
+        const joinable = !inPerson && status !== "ended" && (isOwner || canJoinNow(s));
 
         return (
           <Box
@@ -131,12 +165,16 @@ export default function LiveSessionList({
               <Box sx={{ flexGrow: 1, minWidth: 0 }}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
                   <StatusBadge status={status} />
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    label={providerLabel(s.meeting_provider)}
-                    sx={{ height: 22 }}
-                  />
+                  {inPerson ? (
+                    <Chip size="small" variant="outlined" icon={<MeetingRoomRoundedIcon />} label="In person" sx={{ height: 22 }} />
+                  ) : (
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      label={providerLabel(s.meeting_provider)}
+                      sx={{ height: 22 }}
+                    />
+                  )}
                 </Stack>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
                   {s.title}
@@ -144,6 +182,12 @@ export default function LiveSessionList({
                 <Typography sx={{ color: "text.secondary" }} variant="body2">
                   {formatTimeRange(s)} · {s.duration_minutes} min
                 </Typography>
+                {inPerson && s.location && (
+                  <Stack direction="row" spacing={0.5} sx={{ alignItems: "center", mt: 0.25 }}>
+                    <PlaceRoundedIcon sx={{ fontSize: 16, color: "primary.main" }} />
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{s.location}</Typography>
+                  </Stack>
+                )}
                 {s.description && (
                   <Typography
                     variant="body2"
@@ -155,7 +199,7 @@ export default function LiveSessionList({
               </Box>
 
               <Stack sx={{ alignItems: "center" }} direction="row" spacing={1}>
-                {status === "ended" ? (
+                {inPerson ? null : status === "ended" ? (
                   <Button size="small" disabled>
                     Ended
                   </Button>
@@ -165,20 +209,38 @@ export default function LiveSessionList({
                     size="small"
                     color={status === "live" ? "error" : "primary"}
                     endIcon={<OpenInNewRoundedIcon />}
-                    component="a"
-                    href={s.meeting_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    onClick={() => openSession(s)}
                   >
-                    {status === "live" ? "Join live" : "Join now"}
+                    {status === "live" ? "Join live" : isOwner && !canJoinNow(s) ? "Open room" : "Join now"}
                   </Button>
                 ) : (
-                  <Tooltip title="Join opens 10 minutes before start">
+                  <Tooltip title={isOwner ? "Students can join from 10 minutes before the start — join early to host" : "The link appears 10 minutes before the start"}>
                     <span>
                       <Button variant="outlined" size="small" disabled>
                         Join session
                       </Button>
                     </span>
+                  </Tooltip>
+                )}
+                {isOwner && !inPerson && s.meeting_url && status !== "ended" && (
+                  <Tooltip title="Copy link">
+                    <IconButton size="small" onClick={() => navigator.clipboard?.writeText(s.meeting_url).then(() => onCopied?.())}>
+                      <ContentCopyRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
+                {isOwner && onRegenerate && !inPerson && s.link_mode === "auto" && status !== "ended" && (
+                  <Tooltip title="New link (the old one stops being shared)">
+                    <IconButton size="small" onClick={() => onRegenerate(s)}>
+                      <AutorenewRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
+                {isOwner && onEdit && status !== "ended" && (
+                  <Tooltip title="Edit session">
+                    <IconButton size="small" onClick={() => onEdit(s)}>
+                      <EditRoundedIcon fontSize="small" />
+                    </IconButton>
                   </Tooltip>
                 )}
                 {isOwner && onDelete && (

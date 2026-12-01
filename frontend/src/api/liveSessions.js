@@ -36,6 +36,11 @@ export async function updateLiveSession(sessionId, payload) {
   return data;
 }
 
+export async function regenerateSessionLink(sessionId) {
+  const { data } = await api.post(`/live-sessions/${sessionId}/new-link`);
+  return data;
+}
+
 export async function deleteLiveSession(sessionId) {
   await api.delete(`/live-sessions/${sessionId}`);
 }
@@ -59,6 +64,7 @@ export function canJoinNow(session, now = new Date()) {
 }
 
 const PROVIDER_LABEL = {
+  jitsi: "Jitsi Meet",
   zoom: "Zoom",
   google_meet: "Google Meet",
   teams: "Microsoft Teams",

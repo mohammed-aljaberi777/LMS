@@ -21,6 +21,31 @@ class Settings(BaseSettings):
     # Role escalation
     INSTRUCTOR_ACCESS_CODE: str = "TEACH2026"
 
+    # Online sessions: base URL for auto-generated meeting rooms.
+    # Public Jitsi by default; a university can point this at its own Jitsi server.
+    JITSI_BASE_URL: str = "https://meet.jit.si"
+
+    # Email
+    #   console = print emails in the terminal (development, nothing is sent)
+    #   smtp    = really send them (Gmail with an App Password, Brevo, ...)
+    EMAIL_MODE: str = "console"
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""          # Gmail: a 16-character App Password, never your real password
+    EMAIL_FROM_NAME: str = "Online LMS"
+    # Safety net: real emails go ONLY to these domains (comma separated). Others are skipped.
+    EMAIL_ALLOWED_DOMAINS: str = "gmail.com,final.edu.tr"
+    # Used for the buttons inside emails ("Open the course").
+    FRONTEND_URL: str = "http://localhost:5173"
+
+    # Registration
+    #   Only these email domains can sign up (comma separated). Empty = any domain
+    #   (development). A real university sets e.g. "final.edu.tr".
+    REGISTRATION_ALLOWED_DOMAINS: str = ""
+    #   New accounts must confirm their email with a 6-digit code before logging in.
+    EMAIL_VERIFICATION_REQUIRED: bool = True
+
     # File uploads
     UPLOAD_DIR: str = "uploads"
     THUMBNAIL_DIR: str = "uploads/thumbnails"

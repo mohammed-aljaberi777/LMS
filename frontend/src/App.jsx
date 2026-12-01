@@ -42,6 +42,8 @@ import GradesPage from "./pages/GradesPage";
 import GradebookPage from "./pages/GradebookPage";
 import MyCourseGradesPage from "./pages/MyCourseGradesPage";
 import ProjectPage from "./pages/ProjectPage";
+import AdminEmailsPage from "./pages/AdminEmailsPage";
+import VerifyEmailPage from "./pages/VerifyEmailPage";
 import AdminGradeCorrectionsPage from "./pages/AdminGradeCorrectionsPage";
 import AdminCourseGradesPage from "./pages/AdminCourseGradesPage";
 
@@ -53,6 +55,7 @@ export default function App() {
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/verify-email" element={<VerifyEmailPage />} />
 
         {/* ---------- Protected, share the Layout shell ---------- */}
         <Route
@@ -84,6 +87,7 @@ export default function App() {
           <Route path="/admin/grading-scale" element={<AdminGradingScalePage />} />
           <Route path="/admin/grade-corrections" element={<AdminGradeCorrectionsPage />} />
           <Route path="/admin/grade-corrections/:courseId" element={<AdminCourseGradesPage />} />
+          <Route path="/admin/emails" element={<AdminEmailsPage />} />
         </Route>
 
         {/* Fallback */}

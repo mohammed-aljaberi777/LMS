@@ -1,15 +1,35 @@
 """
-Pydantic models for live sessions (online lectures via Zoom / Meet / Teams).
-We never embed video — we only store the external meeting URL.
+Pydantic models for class sessions.
+
+  mode = "online"     -> a meeting link: generated automatically (Jitsi) or the
+                         teacher's own Zoom / Meet / Teams link
+  mode = "in_person"  -> a location (building / room) instead of a link
+
+We never embed video — we only store the meeting URL.
 """
 
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field, HttpUrl, model_validator
 
 
-MeetingProvider = Literal["zoom", "google_meet", "teams", "other"]
+MeetingProvider = Literal["jitsi", "zoom", "google_meet", "teams", "other"]
+SessionMode = Literal["online", "in_person"]
+LinkMode = Literal["auto", "custom"]  # auto = the system generates a Jitsi room
+
+# Reminder offsets in minutes before the start: 1 day, 3 hours, 10 minutes.
+REMINDER_CHOICES = (1440, 180, 10)
+DEFAULT_REMINDERS = [1440, 180, 10]
+
+
+def _clean_reminders(v):
+    if v is None:
+        return v
+    bad = [x for x in v if x not in REMINDER_CHOICES]
+    if bad:
+        raise ValueError("Reminders can be 1 day (1440), 3 hours (180) or 10 minutes (10) before the start.")
+    return sorted(set(v), reverse=True)
 
 
 def detect_provider(url: str) -> MeetingProvider:
@@ -24,6 +44,8 @@ def detect_provider(url: str) -> MeetingProvider:
         return "google_meet"
     if "teams.microsoft.com" in u or "teams.live.com" in u:
         return "teams"
+    if "jit.si" in u or "jitsi" in u:
+        return "jitsi"
     return "other"
 
 
@@ -34,7 +56,27 @@ class LiveSessionCreate(BaseModel):
     description: Optional[str] = Field(None, max_length=2000)
     start_time: datetime
     duration_minutes: int = Field(60, ge=5, le=480)
-    meeting_url: HttpUrl
+    mode: SessionMode = "online"
+    link_mode: LinkMode = "auto"
+    meeting_url: Optional[HttpUrl] = None          # only for link_mode = "custom"
+    location: Optional[str] = Field(None, max_length=200)  # only for in-person
+    reminders: list[int] = Field(default_factory=lambda: list(DEFAULT_REMINDERS))
+
+    @model_validator(mode="after")
+    def _check(self):
+        self.reminders = _clean_reminders(self.reminders)
+        if self.mode == "in_person":
+            if not (self.location or "").strip():
+                raise ValueError("Add the location (building / room) for an in-person session.")
+            self.location = " ".join(self.location.split())
+            self.meeting_url = None
+        else:
+            self.location = None
+            if self.link_mode == "custom" and self.meeting_url is None:
+                raise ValueError("Paste your meeting link, or let the system generate one.")
+            if self.link_mode == "auto":
+                self.meeting_url = None
+        return self
 
 
 class LiveSessionUpdate(BaseModel):
@@ -42,7 +84,16 @@ class LiveSessionUpdate(BaseModel):
     description: Optional[str] = Field(None, max_length=2000)
     start_time: Optional[datetime] = None
     duration_minutes: Optional[int] = Field(None, ge=5, le=480)
+    mode: Optional[SessionMode] = None
+    link_mode: Optional[LinkMode] = None
     meeting_url: Optional[HttpUrl] = None
+    location: Optional[str] = Field(None, max_length=200)
+    reminders: Optional[list[int]] = None
+
+    @model_validator(mode="after")
+    def _check(self):
+        self.reminders = _clean_reminders(self.reminders)
+        return self
 
 
 # ---------------- Responses ----------------
@@ -55,6 +106,11 @@ class LiveSessionResponse(BaseModel):
     description: Optional[str] = None
     start_time: datetime
     duration_minutes: int
-    meeting_url: str
-    meeting_provider: MeetingProvider
+    mode: SessionMode = "online"
+    link_mode: LinkMode = "custom"
+    meeting_url: Optional[str] = None
+    link_hidden: bool = False  # students: the link exists but opens 10 minutes before the start
+    meeting_provider: Optional[MeetingProvider] = None
+    location: Optional[str] = None
+    reminders: list[int] = []
     created_at: datetime

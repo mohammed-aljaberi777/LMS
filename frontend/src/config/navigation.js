@@ -20,6 +20,7 @@ import PeopleRoundedIcon from "@mui/icons-material/PeopleRounded";
 import CategoryRoundedIcon from "@mui/icons-material/CategoryRounded";
 import GradingRoundedIcon from "@mui/icons-material/GradingRounded";
 import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
+import MarkEmailReadRoundedIcon from "@mui/icons-material/MarkEmailReadRounded";
 
 export const NAV_ITEMS = [
   {
@@ -90,6 +91,13 @@ export const NAV_ITEMS = [
     label: "Grade Corrections",
     to: "/admin/grade-corrections",
     Icon: FactCheckRoundedIcon,
+    roles: ["admin"],
+    section: "Admin",
+  },
+  {
+    label: "Emails",
+    to: "/admin/emails",
+    Icon: MarkEmailReadRoundedIcon,
     roles: ["admin"],
     section: "Admin",
   },

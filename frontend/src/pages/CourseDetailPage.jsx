@@ -60,6 +60,8 @@ import {
   createLiveSession,
   deleteLiveSession,
   listCourseLiveSessions,
+  regenerateSessionLink,
+  updateLiveSession,
 } from "../api/liveSessions";
 import { BackLink, CourseCover, PageSkeleton } from "../components/ui";
 
@@ -76,6 +78,7 @@ export default function CourseDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [enrolling, setEnrolling] = useState(false);
+  const [editSession, setEditSession] = useState(null); // live session being edited
   const [snack, setSnack] = useState(null);
 
   // Live sessions
@@ -180,13 +183,17 @@ export default function CourseDetailPage() {
     setSnack({ severity: "success", message: "Video link added." });
   }
 
-  async function handleSendAnnouncement(message) {
-    const result = await postAnnouncement(course.id, message);
+  async function handleSendAnnouncement({ message, sendEmail, subject }) {
+    const result = await postAnnouncement(course.id, message, { sendEmail, subject });
+    const emailPart = sendEmail
+      ? ` · ${result.emailed} email${result.emailed === 1 ? "" : "s"} on the way` +
+        (result.email_skipped ? ` (${result.email_skipped} skipped — address not allowed)` : "")
+      : "";
     setSnack({
       severity: "success",
       message:
         result.recipients > 0
-          ? `Announcement sent to ${result.recipients} student${result.recipients === 1 ? "" : "s"}.`
+          ? `Announcement sent to ${result.recipients} student${result.recipients === 1 ? "" : "s"}${emailPart}.`
           : "Announcement saved (no students enrolled yet).",
     });
   }
@@ -202,6 +209,29 @@ export default function CourseDetailPage() {
       severity: "success",
       message: "Live session scheduled and students notified.",
     });
+  }
+
+  async function handleUpdateLiveSession(payload) {
+    const timeChanged = new Date(payload.start_time).getTime() !== new Date(editSession.start_time).getTime();
+    const updated = await updateLiveSession(editSession.id, payload);
+    setLiveSessions((prev) =>
+      prev.map((s) => (s.id === updated.id ? updated : s)).sort((a, b) => new Date(a.start_time) - new Date(b.start_time)),
+    );
+    setSnack({
+      severity: "success",
+      message: timeChanged ? "Session updated — students were told about the new time." : "Session updated.",
+    });
+  }
+
+  async function handleRegenerateLink(session) {
+    if (!window.confirm(`Create a new link for "${session.title}"? The old link will no longer be shown to students.`)) return;
+    try {
+      const updated = await regenerateSessionLink(session.id);
+      setLiveSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      setSnack({ severity: "success", message: "New meeting link created." });
+    } catch (err) {
+      setSnack({ severity: "error", message: err.response?.data?.detail || "Could not create a new link." });
+    }
   }
 
   async function handleDeleteLiveSession(session) {
@@ -360,6 +390,9 @@ export default function CourseDetailPage() {
             sessions={liveSessions}
             isOwner={isOwner}
             onDelete={handleDeleteLiveSession}
+            onRegenerate={handleRegenerateLink}
+            onEdit={setEditSession}
+            onCopied={() => setSnack({ severity: "success", message: "Meeting link copied." })}
             emptyMessage={
               isOwner
                 ? "You haven't scheduled any sessions yet."
@@ -453,6 +486,12 @@ export default function CourseDetailPage() {
         onClose={() => setAnnounceOpen(false)}
         courseTitle={course.title}
         onSend={handleSendAnnouncement}
+      />
+      <CreateLiveSessionDialog
+        open={Boolean(editSession)}
+        session={editSession}
+        onClose={() => setEditSession(null)}
+        onSave={handleUpdateLiveSession}
       />
       <CreateLiveSessionDialog
         open={createSessionOpen}

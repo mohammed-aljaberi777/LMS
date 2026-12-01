@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field
 
 
 class AnnouncementCreate(BaseModel):
-    message: str = Field(..., min_length=2, max_length=500)
+    message: str = Field(..., min_length=2, max_length=2000)
+    send_email: bool = False                              # also email every enrolled student
+    subject: Optional[str] = Field(None, max_length=120)  # email subject (optional)
 
 
 class NotificationResponse(BaseModel):
@@ -22,6 +24,7 @@ class NotificationResponse(BaseModel):
         "new_material", "new_assignment", "new_lecture", "announcement",
         "grade_posted", "new_quiz", "forum_thread", "forum_reply",
         "grade_published", "final_grades", "grade_corrected", "new_project",
+        "session_reminder", "session_changed",
     ]
     message: str
     course_id: Optional[str] = None

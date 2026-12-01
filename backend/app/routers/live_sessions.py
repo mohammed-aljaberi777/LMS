@@ -5,12 +5,18 @@ POST   /courses/{course_id}/live-sessions    -> schedule a session (owning instr
 GET    /courses/{course_id}/live-sessions    -> list (enrolled + instructor + admin)
 GET    /live-sessions/{id}                   -> single session
 PATCH  /live-sessions/{id}                   -> update (owning instructor)
+POST   /live-sessions/{id}/new-link          -> generate a fresh meeting link (owning instructor)
 DELETE /live-sessions/{id}                   -> delete (owning instructor)
 
-No video processing happens here. We only store a URL and notify students.
+Sessions are online (auto-generated Jitsi link, or the teacher's own link)
+or in person (a location). No video processing happens here.
+
+Link privacy: students receive the meeting link ONLY from 10 minutes before the
+start until the end. Before that the API sends no link at all, so the teacher
+(who always has it) can join first and become the host.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
 from bson import ObjectId
@@ -29,6 +35,8 @@ from app.models.live_session import (
     LiveSessionUpdate,
     detect_provider,
 )
+from app.services.meetings import generate_meeting_url
+from app.services.reminders import already_passed, broadcast
 from app.services.notifications import notify_course_students
 
 
@@ -49,7 +57,19 @@ def _parse_object_id(raw: str, field_name: str = "id") -> ObjectId:
         )
 
 
-def _session_to_response(s: dict[str, Any]) -> LiveSessionResponse:
+JOIN_EARLY_MINUTES = 10
+
+
+def _can_see_link(s: dict[str, Any], user: dict[str, Any], start: datetime) -> bool:
+    """The teacher and the admin always; students only inside the join window."""
+    if user["role"] == "admin" or s["instructor_id"] == user["_id"]:
+        return True
+    now = datetime.now(timezone.utc)
+    end = start + timedelta(minutes=s["duration_minutes"])
+    return start - timedelta(minutes=JOIN_EARLY_MINUTES) <= now < end
+
+
+def _session_to_response(s: dict[str, Any], user: dict[str, Any]) -> LiveSessionResponse:
     start_time = s["start_time"]
     created_at = s["created_at"]
 
@@ -69,8 +89,13 @@ def _session_to_response(s: dict[str, Any]) -> LiveSessionResponse:
         description=s.get("description"),
         start_time=start_time,
         duration_minutes=s["duration_minutes"],
-        meeting_url=s["meeting_url"],
-        meeting_provider=s["meeting_provider"],
+        mode=s.get("mode", "online"),
+        link_mode=s.get("link_mode", "custom"),
+        meeting_url=s.get("meeting_url") if _can_see_link(s, user, start_time) else None,
+        link_hidden=bool(s.get("meeting_url")) and not _can_see_link(s, user, start_time),
+        meeting_provider=s.get("meeting_provider"),
+        location=s.get("location"),
+        reminders=s.get("reminders", []),
         created_at=created_at,
     )
 
@@ -128,8 +153,14 @@ async def create_live_session(
     if start.tzinfo is None:
         start = start.replace(tzinfo=timezone.utc)
 
-    meeting_url = str(payload.meeting_url)
-    provider = detect_provider(meeting_url)
+    if payload.mode == "in_person":
+        meeting_url, provider = None, None
+    elif payload.link_mode == "auto":
+        meeting_url = generate_meeting_url(course["title"], payload.title)
+        provider = "jitsi"
+    else:
+        meeting_url = str(payload.meeting_url)
+        provider = detect_provider(meeting_url)
 
     doc: dict[str, Any] = {
         "course_id": course_oid,
@@ -140,21 +171,29 @@ async def create_live_session(
         ),
         "start_time": start,
         "duration_minutes": payload.duration_minutes,
+        "mode": payload.mode,
+        "link_mode": payload.link_mode if payload.mode == "online" else "custom",
         "meeting_url": meeting_url,
         "meeting_provider": provider,
+        "location": payload.location,
+        "reminders": payload.reminders,
+        # reminders whose time is already past (e.g. "1 day before" for a class tomorrow morning)
+        "reminders_sent": already_passed(start, payload.reminders),
         "created_at": datetime.now(timezone.utc),
     }
     result = await live_sessions_collection.insert_one(doc)
     doc["_id"] = result.inserted_id
 
     # Notify every enrolled student.
+    where = f" · {payload.location}" if payload.mode == "in_person" else " · online"
     await notify_course_students(
         course_oid,
         "new_lecture",
-        f"New live lecture scheduled: {payload.title.strip()} — {_format_human_time(start)}",
+        f"New {'class' if payload.mode == 'in_person' else 'live lecture'} scheduled: "
+        f"{payload.title.strip()} — {_format_human_time(start)}{where}",
     )
 
-    return _session_to_response(doc)
+    return _session_to_response(doc, instructor)
 
 
 @router.get(
@@ -175,7 +214,7 @@ async def list_course_live_sessions(
     docs = await live_sessions_collection.find(
         {"course_id": course_oid}
     ).sort("start_time", 1).to_list(length=None)
-    return [_session_to_response(s) for s in docs]
+    return [_session_to_response(s, current_user) for s in docs]
 
 
 @router.get(
@@ -199,7 +238,7 @@ async def get_live_session(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You must be enrolled in this course to view this session.",
         )
-    return _session_to_response(s)
+    return _session_to_response(s, current_user)
 
 
 @router.patch(
@@ -237,17 +276,50 @@ async def update_live_session(
         update["start_time"] = dt
     if payload.duration_minutes is not None:
         update["duration_minutes"] = payload.duration_minutes
-    if payload.meeting_url is not None:
-        new_url = str(payload.meeting_url)
-        update["meeting_url"] = new_url
-        update["meeting_provider"] = detect_provider(new_url)
+    if payload.reminders is not None:
+        update["reminders"] = payload.reminders
+    # ---- where the class happens ----
+    mode = payload.mode or s.get("mode", "online")
+    link_mode = payload.link_mode or s.get("link_mode", "custom")
+    if mode == "in_person":
+        location = (payload.location if payload.location is not None else s.get("location")) or ""
+        location = " ".join(location.split())
+        if not location:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Add the location (building / room) for an in-person session.")
+        update.update({"mode": "in_person", "location": location, "meeting_url": None, "meeting_provider": None})
+    elif link_mode == "custom":
+        new_url = str(payload.meeting_url) if payload.meeting_url is not None else (
+            s.get("meeting_url") if s.get("link_mode", "custom") == "custom" and s.get("mode", "online") == "online" else None)
+        if not new_url:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Paste your meeting link, or let the system generate one.")
+        update.update({"mode": "online", "link_mode": "custom", "location": None,
+                       "meeting_url": new_url, "meeting_provider": detect_provider(new_url)})
+    else:  # online + auto: keep the generated room, or create one when switching to auto
+        keep = s.get("mode", "online") == "online" and s.get("link_mode") == "auto" and s.get("meeting_url")
+        if not keep:
+            course = await courses_collection.find_one({"_id": s["course_id"]}, {"title": 1})
+            update["meeting_url"] = generate_meeting_url((course or {}).get("title", ""), update.get("title", s["title"]))
+            update["meeting_provider"] = "jitsi"
+        update.update({"mode": "online", "link_mode": "auto", "location": None})
+
+    old_start = s["start_time"].replace(tzinfo=timezone.utc) if s["start_time"].tzinfo is None else s["start_time"]
+    new_start = update.get("start_time", old_start)
+    moved = "start_time" in update and new_start != old_start
+    if moved or "reminders" in update:
+        # recompute which reminders are still ahead
+        update["reminders_sent"] = already_passed(new_start, update.get("reminders", s.get("reminders", [])))
 
     if update:
         await live_sessions_collection.update_one(
             {"_id": s_oid}, {"$set": update}
         )
         s.update(update)
-    return _session_to_response(s)
+    if moved:
+        course = await courses_collection.find_one({"_id": s["course_id"]}, {"title": 1})
+        if course:
+            await broadcast(s, course, "session_changed", f"Class rescheduled: {s['title']}",
+                            [f"New time: {new_start.strftime('%A %d %B, %H:%M UTC')} ({s['duration_minutes']} minutes)"])
+    return _session_to_response(s, instructor)
 
 
 @router.delete(
@@ -272,4 +344,36 @@ async def delete_live_session(
             detail="You can only delete your own sessions.",
         )
     await live_sessions_collection.delete_one({"_id": s_oid})
+    start = s["start_time"].replace(tzinfo=timezone.utc) if s["start_time"].tzinfo is None else s["start_time"]
+    if start > datetime.now(timezone.utc):  # only tell people about classes that hadn't happened yet
+        course = await courses_collection.find_one({"_id": s["course_id"]}, {"title": 1})
+        if course:
+            await broadcast(s, course, "session_changed", f"Class cancelled: {s['title']}",
+                            [f"The class planned for {start.strftime('%A %d %B, %H:%M UTC')} has been cancelled."])
     return None
+
+
+
+@router.post(
+    "/live-sessions/{session_id}/new-link",
+    response_model=LiveSessionResponse,
+    summary="Generate a fresh meeting link (e.g. the old one was shared outside the class)",
+)
+async def regenerate_link(
+    session_id: str,
+    instructor: Annotated[dict[str, Any], Depends(require_instructor)],
+) -> LiveSessionResponse:
+    s_oid = _parse_object_id(session_id, "session id")
+    s = await live_sessions_collection.find_one({"_id": s_oid})
+    if s is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Live session not found.")
+    if s["instructor_id"] != instructor["_id"]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You can only edit your own sessions.")
+    if s.get("mode", "online") != "online" or s.get("link_mode") != "auto":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Only sessions with an automatically generated link can get a new one.")
+    course = await courses_collection.find_one({"_id": s["course_id"]}, {"title": 1})
+    url = generate_meeting_url((course or {}).get("title", ""), s["title"])
+    await live_sessions_collection.update_one({"_id": s_oid}, {"$set": {"meeting_url": url}})
+    s["meeting_url"] = url
+    return _session_to_response(s, instructor)

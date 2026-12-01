@@ -21,6 +21,7 @@ from app.database import (
 )
 from app.models.assignment import AssignmentResponse
 from app.models.live_session import LiveSessionResponse
+from app.routers.live_sessions import _session_to_response  # one converter, shared
 
 
 router = APIRouter(prefix="/me", tags=["me"])
@@ -40,21 +41,6 @@ def _assignment_to_response(a: dict[str, Any]) -> AssignmentResponse:
         mime_type=a.get("mime_type"),
         instructor_id=str(a["instructor_id"]),
         created_at=a["created_at"],
-    )
-
-
-def _session_to_response(s: dict[str, Any]) -> LiveSessionResponse:
-    return LiveSessionResponse(
-        id=str(s["_id"]),
-        course_id=str(s["course_id"]),
-        instructor_id=str(s["instructor_id"]),
-        title=s["title"],
-        description=s.get("description"),
-        start_time=s["start_time"],
-        duration_minutes=s["duration_minutes"],
-        meeting_url=s["meeting_url"],
-        meeting_provider=s["meeting_provider"],
-        created_at=s["created_at"],
     )
 
 
@@ -143,7 +129,7 @@ async def my_live_sessions(
     docs = await live_sessions_collection.find(
         {"course_id": {"$in": course_ids}}
     ).sort("start_time", 1).to_list(length=None)
-    return [_session_to_response(s) for s in docs]
+    return [_session_to_response(s, current_user) for s in docs]
 
 
 @router.get(

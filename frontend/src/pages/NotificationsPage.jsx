@@ -43,6 +43,8 @@ import ChatBubbleRoundedIcon from "@mui/icons-material/ChatBubbleRounded";
 import WorkspacePremiumRoundedIcon from "@mui/icons-material/WorkspacePremiumRounded";
 import PublishedWithChangesRoundedIcon from "@mui/icons-material/PublishedWithChangesRounded";
 import AccountTreeRoundedIcon from "@mui/icons-material/AccountTreeRounded";
+import AlarmRoundedIcon from "@mui/icons-material/AlarmRounded";
+import EventBusyRoundedIcon from "@mui/icons-material/EventBusyRounded";
 
 import {
   listMyNotifications,
@@ -111,6 +113,16 @@ const TYPE_META = {
     Icon: AccountTreeRoundedIcon,
     color: "secondary.main",
     label: "Project",
+  },
+  session_reminder: {
+    Icon: AlarmRoundedIcon,
+    color: "error.main",
+    label: "Reminder",
+  },
+  session_changed: {
+    Icon: EventBusyRoundedIcon,
+    color: "warning.main",
+    label: "Schedule change",
   },
 };
 
