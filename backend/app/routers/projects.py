@@ -132,6 +132,8 @@ from app.models.project import (
     TopicUpdate,
     MilestoneOut,
     MoveStudent,
+    RandomizeTeams,
+    TeamRoles,
     ProjectCreate,
     ProjectResponse,
     ProjectUpdate,
@@ -384,6 +386,8 @@ async def update_project(
     }
     if first_publish and not project.get("published_at"):
         update["published_at"] = now
+    if _utc(project.get("teams_lock_at")) != update["teams_lock_at"]:
+        update["teams_auto_assigned_at"] = None  # new deadline → auto-placement runs again at the new time
     await projects_collection.update_one({"_id": project["_id"]}, {"$set": update})
     project.update(update)
     if first_publish and not project.get("announced"):
@@ -490,6 +494,11 @@ async def _free_topic(team: dict[str, Any]) -> None:
         )
 
 
+def _submitter_id(team: dict[str, Any]) -> Optional[ObjectId]:
+    """The member who uploads for the team. Not chosen yet → the leader."""
+    return team.get("submitter_id") or team.get("leader_id")
+
+
 async def _remove_member(team_id: ObjectId, student_id: ObjectId) -> None:
     """Remove a membership; hand over leadership; delete the team when it becomes empty."""
     res = await project_memberships_collection.delete_one({"team_id": team_id, "student_id": student_id})
@@ -504,6 +513,8 @@ async def _remove_member(team_id: ObjectId, student_id: ObjectId) -> None:
         await _free_topic(team)
         await project_teams_collection.delete_one({"_id": team_id})
         return
+    if team.get("submitter_id") == student_id:  # submissions go back to the leader
+        await project_teams_collection.update_one({"_id": team_id}, {"$set": {"submitter_id": None}})
     if team.get("leader_id") == student_id:
         nxt = await project_memberships_collection.find_one({"team_id": team_id}, sort=[("joined_at", 1)])
         await project_teams_collection.update_one({"_id": team_id}, {"$set": {"leader_id": nxt["student_id"] if nxt else None}})
@@ -557,6 +568,7 @@ async def _teams_response(project: dict[str, Any], course: dict[str, Any], user:
                 name=users.get(m["student_id"], {}).get("name", "Unknown"),
                 email=users.get(m["student_id"], {}).get("email", "") if (manage or is_member) else "",
                 is_leader=t.get("leader_id") == m["student_id"],
+                is_submitter=_submitter_id(t) == m["student_id"],
             ) for m in ms],
             member_count=len(ms),
             is_full=len(ms) >= project["team_max"],
@@ -673,6 +685,57 @@ async def rename_team(team_id: str, payload: TeamCreate, user: Annotated[dict[st
     return await _teams_response(project, course, user)
 
 
+@router.post("/project-teams/{team_id}/roles", response_model=TeamsResponse,
+             summary="Leader or teacher: hand over leadership / choose who submits")
+async def set_team_roles(team_id: str, payload: TeamRoles, user: Annotated[dict[str, Any], Depends(get_current_user)]) -> TeamsResponse:
+    """
+    - The leader can pass leadership to a teammate and pick the submitter.
+    - The teacher can change both at any time (e.g. the leader stopped answering).
+    Roles don't change who is in the team, so this works even after teams are locked.
+    """
+    team = await _team_or_404(team_id)
+    project, course = await _load_project_for(str(team["project_id"]), user)
+    is_teacher = _is_owner(course, user) or user["role"] == "admin"
+    if not is_teacher and team.get("leader_id") != user["_id"]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team leader or the teacher can change roles.")
+    if project["team_max"] == 1:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Individual project — you are your own leader and submitter.")
+    members = set(await _team_members(team["_id"]))
+    update: dict[str, Any] = {}
+    msgs: list[str] = []
+    names = {u["_id"]: u.get("name") or "A teammate" for u in await users_collection.find({"_id": {"$in": list(members)}}, {"name": 1}).to_list(None)}
+
+    if payload.submitter_id:
+        sid = _oid(payload.submitter_id, "student id")
+        if sid not in members:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The submitter must be a member of this team.")
+        update["submitter_id"] = sid
+        if sid != _submitter_id(team):
+            msgs.append(f"{names[sid]} is now responsible for submissions in \"{team['name']}\".")
+    if payload.leader_id:
+        lid = _oid(payload.leader_id, "student id")
+        if lid not in members:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The new leader must be a member of this team.")
+        update["leader_id"] = lid
+        if lid != team.get("leader_id"):
+            msgs.append(f"{names[lid]} is now the leader of \"{team['name']}\".")
+            # No submitter chosen yet → the new leader also submits (the default follows the leader).
+    if not update:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a new leader or submitter.")
+
+    # Only apply if the leader didn't change meanwhile (two quick clicks, or the teacher at the same time).
+    cond: dict[str, Any] = {"_id": team["_id"]}
+    if not is_teacher:
+        cond["leader_id"] = user["_id"]
+    res = await project_teams_collection.update_one(cond, {"$set": update})
+    if res.matched_count == 0:
+        raise HTTPException(status.HTTP_409_CONFLICT, "You're no longer the team leader.")
+    for sid in members:
+        for msg in msgs:
+            await notify_user(sid, "new_project", msg, course_id=course["_id"], link=f"/projects/{project['_id']}")
+    return await _teams_response(project, course, user)
+
+
 @router.post("/project-teams/{team_id}/new-code", response_model=TeamsResponse, summary="Leader: generate a new invite code")
 async def regenerate_code(team_id: str, user: Annotated[dict[str, Any], Depends(get_current_user)]) -> TeamsResponse:
     team = await _team_or_404(team_id)
@@ -741,12 +804,15 @@ async def teacher_move_student(project_id: str, payload: MoveStudent,
     old = await project_memberships_collection.find_one({"project_id": project["_id"], "student_id": sid})
     if old and target and old["team_id"] == target["_id"]:
         return await _teams_response(project, course, user)
-    if target and target.get("member_count", 0) >= project["team_max"]:
+    if target and target.get("member_count", 0) >= project["team_max"] and not payload.allow_over_max:
         raise HTTPException(status.HTTP_409_CONFLICT, "That team is already full.")
     if old:
         await _remove_member(old["team_id"], sid)
+        if not target:
+            await notify_user(sid, "new_project", f"Your teacher removed you from your team in {project['title']}.",
+                              course_id=course["_id"], link=f"/projects/{project['_id']}")
     if target:
-        await _add_member(project, target, sid)
+        await _add_member(project, target, sid, enforce_max=not payload.allow_over_max)
         await notify_user(sid, "new_project", f"You were placed in \"{target['name']}\" for {project['title']}.",
                           course_id=course["_id"], link=f"/projects/{project['_id']}")
     return await _teams_response(project, course, user)
@@ -754,70 +820,116 @@ async def teacher_move_student(project_id: str, payload: MoveStudent,
 
 @router.post("/projects/{project_id}/teams/randomize", response_model=TeamsResponse,
              summary="Teacher: place every unassigned student in a team at random")
-async def teacher_randomize(project_id: str, user: Annotated[dict[str, Any], Depends(require_instructor)]) -> TeamsResponse:
-    """
-    1) Top up existing teams that are below the minimum.
-    2) Form new teams with the rest, sizes as even as possible (never above the max).
-    3) A leftover too small for a team joins existing teams that still have room.
-    """
+async def teacher_randomize(project_id: str, user: Annotated[dict[str, Any], Depends(require_instructor)],
+                            payload: Optional[RandomizeTeams] = None) -> TeamsResponse:
     project, course = await _owner_project(project_id, user)
+    overflow = bool(payload and payload.overflow)
+    placed = await place_unassigned(project, course, user["_id"], overflow=overflow)
+    if placed == 0:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "Every student is already in a team." if overflow else
+                            "No full team can be formed with the remaining students — add them to teams instead.")
+    return await _teams_response(project, course, user)
+
+
+def plan_team_sizes(n: int, mn: int, mx: int) -> tuple[list[int], int]:
+    """
+    How to split n students into NEW teams of mn..mx members.
+    Returns (sizes, leftover). Uses the fewest teams with sizes as even as possible.
+    If no exact split exists (e.g. 31 students, exactly 5), it builds as many
+    full teams as it can and leaves the rest (< mn) as leftover:
+        31 @ 5–5 → [5,5,5,5,5,5], 1        21 @ 4–4 → [4,4,4,4,4], 1
+        10 @ 3–4 → [4,3,3], 0               7 @ 4–5 → [5], 2
+    """
+    for k in range(-(-n // mx), n // mn + 1):      # every team count that could work
+        if k and k * mn <= n <= k * mx:
+            return [n // k + (1 if i < n % k else 0) for i in range(k)], 0
+    k = n // mn
+    return [mx] * k, n - k * mx
+
+
+async def place_unassigned(project: dict[str, Any], course: dict[str, Any], actor_id: Any, *, overflow: bool) -> int:
+    """
+    Put unassigned students into teams at random. Returns how many were placed.
+      1) Top up existing teams that are below the minimum.
+      2) Form new teams (plan_team_sizes) — never above the max.
+      3) Leftovers go to teams that still have room.
+      4) Still left over:
+           overflow=False → stay unassigned; the teacher decides (random or by hand)
+           overflow=True  → added to the smallest teams at random (may go over the max)
+    Used by the teacher's button and by the worker when the teams deadline passes.
+    """
     mn, mx = project["team_min"], project["team_max"]
     assigned = {m["student_id"] for m in await project_memberships_collection.find({"project_id": project["_id"]}, {"student_id": 1}).to_list(None)}
     pool = [s for s in await _enrolled_students(course["_id"]) if s["_id"] not in assigned]
     if not pool:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Every student is already in a team.")
+        return 0
     random.shuffle(pool)
     placements: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    async def put(s: dict[str, Any], t: dict[str, Any], enforce_max: bool = True) -> None:
+        try:
+            await _add_member(project, t, s["_id"], enforce_max=enforce_max)
+        except HTTPException:
+            return  # joined a team meanwhile / seat taken — skip, never fail half-way
+        t["member_count"] += 1
+        placements.append((s, t))
 
     teams = await project_teams_collection.find({"project_id": project["_id"]}).to_list(None)
     for t in sorted(teams, key=lambda t: t["member_count"]):
         while pool and t["member_count"] < mn:
-            s = pool.pop()
-            await _add_member(project, t, s["_id"])
-            t["member_count"] += 1
-            placements.append((s, t))
+            await put(pool.pop(), t)
 
     if pool:
-        # Even split into new teams, never above the max.
-        n = len(pool)
-        k = -(-n // mx)
-        sizes = [n // k + (1 if i < n % k else 0) for i in range(k)]
-        spill: list[dict[str, Any]] = []
+        sizes, _ = plan_team_sizes(len(pool), mn, mx)
         number = len(teams)
         for size in sizes:
-            group = [pool.pop() for _ in range(size)]
-            if size < mn:              # too small to be a team on its own
-                spill.extend(group)
-                continue
             number += 1
-            team = await _insert_team(project, f"Team {number}", user["_id"], with_code=project["formation"] == "self")
+            team = await _insert_team(project, f"Team {number}", actor_id, with_code=project["formation"] == "self")
             team["member_count"] = 0
-            for st in group:
-                await _add_member(project, team, st["_id"])
-                team["member_count"] += 1
-                placements.append((st, team))
             teams.append(team)
-        # Leftovers: if they ALL fit into teams that still have room, spread them out;
-        # otherwise keep them together as one smaller team (flagged "below min"),
-        # which is fairer than e.g. 4 + 1.
-        room = sum(mx - t["member_count"] for t in teams if t["member_count"] < mx)
-        if spill and room >= len(spill):
-            for st in spill:
-                target = min((t for t in teams if t["member_count"] < mx), key=lambda t: t["member_count"])
-                await _add_member(project, target, st["_id"])
-                target["member_count"] += 1
-                placements.append((st, target))
-        elif spill:
-            number += 1
-            team = await _insert_team(project, f"Team {number}", user["_id"], with_code=project["formation"] == "self")
-            for st in spill:
-                await _add_member(project, team, st["_id"])
-                placements.append((st, team))
+            for _ in range(size):
+                await put(pool.pop(), team)
+
+    # Leftovers: first into teams with free seats, then (only if allowed) over the max.
+    for allow_over in (False, True):
+        if allow_over and not overflow:
+            break
+        while pool:
+            open_teams = [t for t in teams if allow_over or t["member_count"] < mx]
+            if not open_teams:
+                break
+            smallest = min(t["member_count"] for t in open_teams)
+            target = random.choice([t for t in open_teams if t["member_count"] == smallest])
+            await put(pool.pop(), target, enforce_max=not allow_over)
 
     for s, t in placements:
         await notify_user(s["_id"], "new_project", f"You were placed in \"{t['name']}\" for {project['title']}.",
                           course_id=course["_id"], link=f"/projects/{project['_id']}")
-    return await _teams_response(project, course, user)
+    return len(placements)
+
+
+async def auto_assign_after_deadline() -> None:
+    """Worker job: when a project's teams deadline passes, place everyone still without a team."""
+    now = datetime.now(timezone.utc)
+    due = await projects_collection.find({
+        "team_max": {"$gt": 1}, "is_published": True,
+        "teams_lock_at": {"$ne": None, "$lte": now},
+        "teams_auto_assigned_at": None,
+    }).to_list(None)
+    for project in due:
+        claimed = await projects_collection.update_one(           # only one worker run handles it
+            {"_id": project["_id"], "teams_auto_assigned_at": None}, {"$set": {"teams_auto_assigned_at": now}})
+        if claimed.modified_count == 0:
+            continue
+        course = await courses_collection.find_one({"_id": project["course_id"]})
+        if course is None:
+            continue
+        placed = await place_unassigned(project, course, course.get("instructor_id"), overflow=True)
+        if placed and course.get("instructor_id"):
+            await notify_user(course["instructor_id"], "new_project",
+                              f"Teams deadline passed for {project['title']}: {placed} student(s) without a team were placed at random.",
+                              course_id=course["_id"], link=f"/projects/{project['_id']}")
 
 
 @router.post("/projects/{project_id}/teams/lock", response_model=TeamsResponse, summary="Teacher: lock or unlock the teams")
@@ -911,10 +1023,12 @@ async def _topics_response(project: dict[str, Any], course: dict[str, Any], user
         can_manage=manage,
         my_team_id=str(team["_id"]) if team else None,
         my_team_name=team["name"] if team else None,
+        is_leader=bool(team and team.get("leader_id") == user["_id"]),
         my_topic=my_topic,
         my_proposals=[_proposal_out(p, names) for p in sorted(my_props, key=lambda p: p["created_at"], reverse=True)],
         can_claim=bool(team and not team.get("topic_id") and project.get("topics_enabled") and is_open and not locked and not has_pending),
-        can_propose=bool(team and not team.get("topic_id") and project.get("allow_custom_topics") and not locked and not has_pending),
+        can_propose=bool(team and team.get("leader_id") == user["_id"] and not team.get("topic_id")
+                         and project.get("allow_custom_topics") and not locked and not has_pending),
         topics=[TopicOut(
             id=str(d["_id"]), title=d["title"], description=d.get("description"),
             capacity=d["capacity"], taken_count=d.get("taken_count", 0),
@@ -1107,6 +1221,8 @@ async def propose_topic(project_id: str, payload: ProposalIn, user: Annotated[di
     project, course, team = await _student_team_for_topics(project_id, user)
     if not project.get("allow_custom_topics"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This project doesn't accept own ideas.")
+    if team.get("leader_id") != user["_id"]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team leader can send your team's idea.")
     if team.get("topic_id"):
         raise HTTPException(status.HTTP_409_CONFLICT, "Your team already has a topic.")
     if await project_topics_collection.find_one({"proposed_by_team": team["_id"], "status": "pending"}, {"_id": 1}):
@@ -1128,6 +1244,8 @@ async def propose_topic(project_id: str, payload: ProposalIn, user: Annotated[di
 async def withdraw_proposal(topic_id: str, user: Annotated[dict[str, Any], Depends(get_current_user)]) -> TopicsResponse:
     topic = await _topic_or_404(topic_id)
     project, course, team = await _student_team_for_topics(str(topic["project_id"]), user)
+    if team.get("leader_id") != user["_id"]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team leader can withdraw your team's idea.")
     res = await project_topics_collection.update_one(
         {"_id": topic["_id"], "kind": "proposal", "status": "pending", "proposed_by_team": team["_id"]},
         {"$set": {"status": "withdrawn"}},
@@ -1165,7 +1283,8 @@ def _milestone(project: dict[str, Any], milestone_id: str) -> dict[str, Any]:
 
 
 def _milestone_status(project: dict[str, Any], team: Optional[dict[str, Any]], m: dict[str, Any],
-                      sub: Optional[dict[str, Any]], out: Optional[SubmissionOut]) -> MilestoneStatusOut:
+                      sub: Optional[dict[str, Any]], out: Optional[SubmissionOut],
+                      user_id: Optional[ObjectId] = None) -> MilestoneStatusOut:
     now = datetime.now(timezone.utc)
     due = _utc(m["due_date"])
     requires_topic = project.get("topics_enabled") or project.get("allow_custom_topics")
@@ -1174,6 +1293,8 @@ def _milestone_status(project: dict[str, Any], team: Optional[dict[str, Any]], m
         reason = "Join a team first."
     elif requires_topic and not team.get("topic_id"):
         reason = "Your topic must be approved first."
+    elif user_id is not None and _submitter_id(team) != user_id:
+        reason = "Only your team's submitter can upload — ask your team leader if that should change."
     elif sub is not None and sub.get("grade") is not None:
         reason = "Already graded."
     elif sub is not None and now > due:
@@ -1211,7 +1332,7 @@ async def submit_milestone(
     existing = await project_submissions_collection.find_one(
         {"project_id": project["_id"], "team_id": team["_id"], "milestone_id": milestone_id}
     ) if team else None
-    st = _milestone_status(project, team, m, existing, None)
+    st = _milestone_status(project, team, m, existing, None, user["_id"])
     if not st.can_submit:
         raise HTTPException(status.HTTP_409_CONFLICT if team else status.HTTP_400_BAD_REQUEST, st.blocked_reason)
 
@@ -1298,12 +1419,19 @@ async def my_submissions(project_id: str, user: Annotated[dict[str, Any], Depend
     rows = []
     for m in project.get("milestones", []):
         sub = subs.get(m["id"])
-        rows.append(_milestone_status(project, team, m, sub, _sub_out(sub, team["name"], names) if sub else None))
+        rows.append(_milestone_status(project, team, m, sub, _sub_out(sub, team["name"], names) if sub else None,
+                                      user["_id"] if team else None))
     max_by_id = {m["id"]: m["max_points"] for m in project.get("milestones", [])}
     graded = [s_ for s_ in subs.values() if s_.get("grade") is not None]
+    submitter = _submitter_id(team) if team else None
+    submitter_name = None
+    if submitter:
+        u = await users_collection.find_one({"_id": submitter}, {"name": 1})
+        submitter_name = u.get("name") if u else None
     return MySubmissionsResponse(
         team_id=str(team["_id"]) if team else None, team_name=team["name"] if team else None,
         topic_title=topic_title,
+        submitter_name=submitter_name, is_submitter=bool(team and submitter == user["_id"]),
         requires_topic=bool(project.get("topics_enabled") or project.get("allow_custom_topics")),
         milestones=rows,
         earned_points=round(sum(s_["grade"] for s_ in graded), 2),

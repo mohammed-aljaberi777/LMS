@@ -199,7 +199,7 @@ function MilestoneCard({ row, projectId, onDone, setSnack }) {
         </Box>
       ) : (
         row.blocked_reason && row.state !== "graded" && (
-          <Alert severity={row.blocked_reason.includes("topic") || row.blocked_reason.includes("team") ? "warning" : "info"} icon={<LockRoundedIcon />}>
+          <Alert severity={!row.blocked_reason.startsWith("Only") && (row.blocked_reason.includes("topic") || row.blocked_reason.includes("team")) ? "warning" : "info"} icon={<LockRoundedIcon />}>
             {row.blocked_reason}
           </Alert>
         )
@@ -316,7 +316,10 @@ export default function SubmissionsTab({ project }) {
           )}
           {mine.team_name && (
             <Typography variant="body2" sx={{ color: "text.secondary" }}>
-              Submitting as <strong>{mine.team_name}</strong>{mine.topic_title && <> · topic: <strong>{mine.topic_title}</strong></>} — any member can submit; the latest version counts.
+              Submitting as <strong>{mine.team_name}</strong>{mine.topic_title && <> · topic: <strong>{mine.topic_title}</strong></>} —{" "}
+              {mine.is_submitter
+                ? <>you're responsible for uploading your team's work; the latest version counts.</>
+                : <><strong>{mine.submitter_name || "your team leader"}</strong> uploads your team's work. You can see everything here.</>}
             </Typography>
           )}
           {mine.milestones.map((row) => (

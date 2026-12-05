@@ -198,7 +198,7 @@ export default function ProjectFormDialog({ open, onClose, project, onSubmit }) 
                 <TextField label="Teams lock on (optional)" type="datetime-local" size="small" value={f.lockAt}
                   onChange={(e) => set({ lockAt: e.target.value })} sx={{ mt: 1.5, width: 280 }}
                   slotProps={{ inputLabel: { shrink: true } }}
-                  helperText="After this, teams can't change. Students without a team can be placed randomly." />
+                  helperText="After this, teams can't change — and anyone still without a team is placed in a random team automatically." />
               </>
             )}
           </Box>

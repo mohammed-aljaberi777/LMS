@@ -236,7 +236,7 @@ export default function TopicsTab({ project }) {
             <Button size="small" color="error" disabled={Boolean(busy)} onClick={() => { setRejectT(p); setComment(""); }}>Reject…</Button>
           </Stack>
         )}
-        {!teacher && p.status === "pending" && (
+        {!teacher && p.status === "pending" && data.is_leader && (
           <Button size="small" sx={{ mt: 1 }} disabled={Boolean(busy)}
             onClick={() => run("x", () => withdrawProposal(p.id), "Idea withdrawn.")}>Withdraw</Button>
         )}
@@ -447,7 +447,9 @@ export default function TopicsTab({ project }) {
           )}
           {!data.can_propose && data.my_proposals.length === 0 && (
             <Typography variant="body2" sx={{ color: "text.secondary" }}>
-              {data.my_topic ? "Your team already has a topic." : "Proposals are closed right now."}
+              {data.my_topic ? "Your team already has a topic."
+                : !data.is_leader ? "Only your team leader can send your team's idea."
+                : "Proposals are closed right now."}
             </Typography>
           )}
         </Section>

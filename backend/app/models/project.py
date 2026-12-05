@@ -101,10 +101,23 @@ class TeacherTeamCreate(TeamCreate):
 class MoveStudent(BaseModel):
     student_id: str
     team_id: Optional[str] = None  # None = remove from any team (unassigned)
+    allow_over_max: bool = False   # teacher confirmed: add a leftover student to a full team
+
+
+class RandomizeTeams(BaseModel):
+    # False: only full-size teams, leftovers stay unassigned for the teacher to decide.
+    # True:  leftovers are added to random teams, even if that goes 1 over the maximum.
+    overflow: bool = False
 
 
 class LockTeams(BaseModel):
     locked: bool
+
+
+class TeamRoles(BaseModel):
+    """Change the leader and/or the submitter (leader of the team, or the teacher)."""
+    leader_id: Optional[str] = None
+    submitter_id: Optional[str] = None
 
 
 class TeamMemberOut(BaseModel):
@@ -112,6 +125,7 @@ class TeamMemberOut(BaseModel):
     name: str
     email: str
     is_leader: bool
+    is_submitter: bool = False
 
 
 class TeamOut(BaseModel):
@@ -226,6 +240,7 @@ class TopicsResponse(BaseModel):
     can_manage: bool
     my_team_id: Optional[str] = None
     my_team_name: Optional[str] = None
+    is_leader: bool = False       # only the leader sends / withdraws the team's own idea
     my_topic: Optional[MyTopicOut] = None
     my_proposals: list[ProposalOut] = []
     can_claim: bool               # student: has a team, no topic, race open, not locked
@@ -279,6 +294,8 @@ class MySubmissionsResponse(BaseModel):
     team_name: Optional[str] = None
     topic_title: Optional[str] = None
     requires_topic: bool
+    submitter_name: Optional[str] = None  # the one member who uploads for the team
+    is_submitter: bool = False
     milestones: list[MilestoneStatusOut]
     earned_points: float = 0      # sum of grades received so far
     graded_max_points: float = 0  # max points of the milestones graded so far

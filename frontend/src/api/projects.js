@@ -58,12 +58,21 @@ export async function teacherCreateTeam(projectId, name, memberIds = []) {
   const { data } = await api.post(`/projects/${projectId}/teams/manage`, { name, member_ids: memberIds });
   return data;
 }
-export async function moveStudent(projectId, studentId, teamId) {
-  const { data } = await api.post(`/projects/${projectId}/teams/move`, { student_id: studentId, team_id: teamId });
+export async function moveStudent(projectId, studentId, teamId, allowOverMax = false) {
+  const { data } = await api.post(`/projects/${projectId}/teams/move`, {
+    student_id: studentId, team_id: teamId, allow_over_max: allowOverMax,
+  });
   return data;
 }
-export async function randomizeTeams(projectId) {
-  const { data } = await api.post(`/projects/${projectId}/teams/randomize`);
+// Leader (or teacher): pass leadership and/or choose who submits.
+export async function setTeamRoles(teamId, { leaderId = null, submitterId = null }) {
+  const { data } = await api.post(`/project-teams/${teamId}/roles`, { leader_id: leaderId, submitter_id: submitterId });
+  return data;
+}
+// overflow=false: only full-size teams, leftovers stay unassigned.
+// overflow=true:  leftovers join random teams (may go over the max).
+export async function randomizeTeams(projectId, overflow = false) {
+  const { data } = await api.post(`/projects/${projectId}/teams/randomize`, { overflow });
   return data;
 }
 export async function lockTeams(projectId, locked) {

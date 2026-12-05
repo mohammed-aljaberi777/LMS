@@ -23,6 +23,7 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
+  Menu,
   MenuItem,
   Paper,
   Select,
@@ -47,6 +48,9 @@ import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import PersonRoundedIcon from "@mui/icons-material/PersonRounded";
 import WarningAmberRoundedIcon from "@mui/icons-material/WarningAmberRounded";
+import UploadFileRoundedIcon from "@mui/icons-material/UploadFileRounded";
+import MoreVertRoundedIcon from "@mui/icons-material/MoreVertRounded";
+import PersonRemoveRoundedIcon from "@mui/icons-material/PersonRemoveRounded";
 
 import { apiError } from "../../api/gradebooks";
 import {
@@ -60,6 +64,7 @@ import {
   newInviteCode,
   randomizeTeams,
   renameTeam,
+  setTeamRoles,
   teacherCreateTeam,
 } from "../../api/projects";
 import usePolling from "../../hooks/usePolling";
@@ -79,6 +84,11 @@ function MemberRow({ m, action }) {
               <StarRoundedIcon sx={{ fontSize: 15, color: "warning.main" }} />
             </Tooltip>
           )}
+          {m.is_submitter && (
+            <Tooltip title="Responsible for submissions — the only one who uploads the team's work">
+              <UploadFileRoundedIcon sx={{ fontSize: 15, color: "primary.main" }} />
+            </Tooltip>
+          )}
         </Stack>
         {m.email && <Typography variant="caption" sx={{ color: "text.secondary" }} noWrap>{m.email}</Typography>}
       </Box>
@@ -87,10 +97,42 @@ function MemberRow({ m, action }) {
   );
 }
 
-function CapacityChip({ team, max, min }) {
-  const color = team.below_min ? "warning" : team.is_full ? "success" : "default";
+/** ⋮ menu on a member: make leader / make submitter (+ remove, for the teacher). */
+function RoleMenu({ m, team, busy, onRoles, onRemove }) {
+  const [anchor, setAnchor] = useState(null);
+  const close = () => setAnchor(null);
+  const items = [];
+  if (!m.is_leader) items.push(
+    <MenuItem key="l" onClick={() => { close(); window.confirm(`Make ${m.name} the leader of "${team.name}"?`) && onRoles(team.id, { leaderId: m.id }); }}>
+      <StarRoundedIcon fontSize="small" sx={{ mr: 1, color: "warning.main" }} /> Make leader
+    </MenuItem>);
+  if (!m.is_submitter) items.push(
+    <MenuItem key="s" onClick={() => { close(); onRoles(team.id, { submitterId: m.id }); }}>
+      <UploadFileRoundedIcon fontSize="small" sx={{ mr: 1, color: "primary.main" }} /> Make responsible for submissions
+    </MenuItem>);
+  if (onRemove) items.push(
+    <MenuItem key="r" sx={{ color: "error.main" }} onClick={() => { close(); window.confirm(`Remove ${m.name} from "${team.name}"?`) && onRemove(m.id); }}>
+      <PersonRemoveRoundedIcon fontSize="small" sx={{ mr: 1 }} /> Remove from team
+    </MenuItem>);
+  if (!items.length) return null;
   return (
-    <Tooltip title={team.below_min ? `Needs at least ${min} members` : team.is_full ? "Team is full" : `Room for ${max - team.member_count} more`}>
+    <>
+      <IconButton size="small" disabled={busy} onClick={(e) => setAnchor(e.currentTarget)}><MoreVertRoundedIcon fontSize="small" /></IconButton>
+      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={close}>{items}</Menu>
+    </>
+  );
+}
+
+function CapacityChip({ team, max, min }) {
+  const over = team.member_count > max;
+  const color = team.below_min ? "warning" : over ? "info" : team.is_full ? "success" : "default";
+  const tip = team.below_min
+    ? `Needs at least ${min} members`
+    : over
+      ? `${team.member_count - max} over the limit — added by the teacher because the class didn't divide evenly`
+      : team.is_full ? "Team is full" : `Room for ${max - team.member_count} more`;
+  return (
+    <Tooltip title={tip}>
       <Chip size="small" color={color} variant={color === "default" ? "outlined" : "filled"} label={`${team.member_count} / ${max}`} />
     </Tooltip>
   );
@@ -107,6 +149,7 @@ export default function TeamTab({ project }) {
   const [code, setCode] = useState("");
   const [rename, setRename] = useState(null); // { id, name }
   const [teacherNew, setTeacherNew] = useState(false);
+  const [leftover, setLeftover] = useState(0); // students left without a team after "Randomize"
 
   const load = useCallback(async () => {
     try {
@@ -140,6 +183,9 @@ export default function TeamTab({ project }) {
     }
   }
 
+  const changeRoles = (teamId, roles) =>
+    run(() => setTeamRoles(teamId, roles), roles.leaderId ? "New leader set — the team has been notified." : "Submitter changed — the team has been notified.");
+
   if (loading) return <PageSkeleton variant="list" />;
   if (error) return <Alert severity="error">{error}</Alert>;
 
@@ -157,22 +203,53 @@ export default function TeamTab({ project }) {
 
   // ============================ TEACHER ============================
   if (data.can_manage) {
-    const teamOptions = data.teams.map((t) => ({ id: t.id, label: `${t.name} (${t.member_count}/${data.team_max})`, full: t.is_full }));
+    const teamOptions = data.teams.map((t) => ({
+      id: t.id, name: t.name, count: t.member_count, label: `${t.name} (${t.member_count}/${data.team_max})`, full: t.is_full,
+    }));
+    // Full teams stay selectable: the teacher may add a leftover student as an extra member (after confirming).
+    const moveTo = (studentId, teamId) => {
+      const o = teamOptions.find((x) => x.id === teamId);
+      if (o?.full) {
+        const ok = window.confirm(`"${o.name}" is full (${o.count}/${data.team_max}). Add this student anyway as member #${o.count + 1}?`);
+        if (!ok) return;
+        return run(() => moveStudent(project.id, studentId, teamId, true), `Added to "${o.name}" as an extra member.`);
+      }
+      return run(() => moveStudent(project.id, studentId, teamId || null), "Student moved.");
+    };
     const MoveSelect = ({ studentId, currentTeamId }) => (
       <Select
         size="small"
         value={currentTeamId || ""}
         displayEmpty
         disabled={busy}
-        onChange={(e) => run(() => moveStudent(project.id, studentId, e.target.value || null), "Student moved.")}
+        onChange={(e) => moveTo(studentId, e.target.value)}
         sx={{ minWidth: 170, fontSize: 13 }}
       >
         <MenuItem value=""><em>Unassigned</em></MenuItem>
         {teamOptions.map((o) => (
-          <MenuItem key={o.id} value={o.id} disabled={o.full && o.id !== currentTeamId}>{o.label}</MenuItem>
+          <MenuItem key={o.id} value={o.id}>{o.label}{o.full && o.id !== currentTeamId ? " · full" : ""}</MenuItem>
         ))}
       </Select>
     );
+
+    async function randomize() {
+      if (!window.confirm(`Place the ${data.unassigned.length} unassigned students into teams of ${data.team_min === data.team_max ? data.team_max : `${data.team_min}–${data.team_max}`} at random?`)) return;
+      setBusy(true);
+      try {
+        const res = await randomizeTeams(project.id);
+        setData(res);
+        if (res.unassigned.length) setLeftover(res.unassigned.length);
+        else setSnack({ severity: "success", message: "Students placed at random — they've been notified." });
+      } catch (err) {
+        const msg = apiError(err, "Action failed.");
+        // No full team possible (e.g. 2 students left, teams of 5) → offer the same choice.
+        if (err.response?.status === 400 && data.teams.length && data.unassigned.length) setLeftover(data.unassigned.length);
+        else setSnack({ severity: "error", message: msg });
+        await load();
+      } finally {
+        setBusy(false);
+      }
+    }
 
     if (data.is_individual)
       return (
@@ -196,8 +273,7 @@ export default function TeamTab({ project }) {
             <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
               <Button size="small" startIcon={<AddRoundedIcon />} onClick={() => setTeacherNew(true)}>New team</Button>
               <Button size="small" variant="outlined" startIcon={<CasinoRoundedIcon />} disabled={busy || !data.unassigned.length}
-                onClick={() => window.confirm(`Place the ${data.unassigned.length} unassigned students into teams at random?`) &&
-                  run(() => randomizeTeams(project.id), "Students placed at random — they've been notified.")}>
+                onClick={randomize}>
                 Randomize unassigned
               </Button>
               <Button size="small" variant={data.locked ? "outlined" : "contained"} disabled={busy}
@@ -215,7 +291,19 @@ export default function TeamTab({ project }) {
         {/* unassigned */}
         {data.unassigned.length > 0 && (
           <Paper variant="outlined" sx={(t) => ({ p: 2.5, borderColor: "warning.main", bgcolor: alpha(t.palette.warning.main, 0.04) })}>
-            <Typography variant="subtitle2" sx={{ mb: 1 }}>Without a team ({data.unassigned.length})</Typography>
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1 }}>
+              <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>Without a team ({data.unassigned.length})</Typography>
+              {data.teams.length > 0 && (
+                <Button size="small" startIcon={<CasinoRoundedIcon />} disabled={busy}
+                  onClick={() => window.confirm("Add these students to random teams? Teams can go over the maximum by one.") &&
+                    run(() => randomizeTeams(project.id, true), "Added to random teams — they've been notified.")}>
+                  Add to random teams
+                </Button>
+              )}
+            </Stack>
+            <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mb: 1 }}>
+              Or pick a team for each student below{project.teams_lock_at ? " — anyone still here when the teams deadline passes is placed at random automatically" : ""}.
+            </Typography>
             {data.unassigned.map((s) => (
               <MemberRow key={s.id} m={{ ...s, is_leader: false }} action={<MoveSelect studentId={s.id} currentTeamId={null} />} />
             ))}
@@ -246,12 +334,43 @@ export default function TeamTab({ project }) {
                 {t.members.length === 0 ? (
                   <Typography variant="body2" sx={{ color: "text.disabled", py: 1 }}>No members</Typography>
                 ) : (
-                  t.members.map((m) => <MemberRow key={m.id} m={m} action={<MoveSelect studentId={m.id} currentTeamId={t.id} />} />)
+                  t.members.map((m) => (
+                    <MemberRow key={m.id} m={m} action={
+                      <Stack direction="row" sx={{ alignItems: "center" }}>
+                        <MoveSelect studentId={m.id} currentTeamId={t.id} />
+                        <RoleMenu m={m} team={t} busy={busy} onRoles={changeRoles}
+                          onRemove={(sid) => run(() => moveStudent(project.id, sid, null), "Student removed — they've been notified.")} />
+                      </Stack>
+                    } />
+                  ))
                 )}
               </Paper>
             ))}
           </Box>
         )}
+
+        {/* leftovers after Randomize: the class didn't divide evenly */}
+        <Dialog open={leftover > 0} onClose={() => setLeftover(0)} maxWidth="xs" fullWidth>
+          <DialogTitle>{leftover} student{leftover > 1 ? "s" : ""} left without a team</DialogTitle>
+          <DialogContent dividers>
+            <Typography variant="body2" sx={{ mb: 1.5 }}>
+              The full teams are ready, but {leftover} student{leftover > 1 ? "s don't" : " doesn't"} fit into
+              a team of {data.team_min === data.team_max ? data.team_max : `${data.team_min}–${data.team_max}`}.
+            </Typography>
+            <Typography variant="body2" sx={{ color: "text.secondary" }}>
+              Add {leftover > 1 ? "them" : "the student"} to random teams (one extra member per team), or close this and choose a team
+              for each student yourself from “Without a team”.
+              {project.teams_lock_at && " If you do nothing, they'll be placed at random when the teams deadline passes."}
+            </Typography>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setLeftover(0)}>I'll choose myself</Button>
+            <Button variant="contained" startIcon={<CasinoRoundedIcon />} disabled={busy}
+              onClick={async () => { if (await run(() => randomizeTeams(project.id, true), "Added to random teams — they've been notified.")) setLeftover(0); }}>
+              Add to random teams
+            </Button>
+          </DialogActions>
+        </Dialog>
 
         {/* new team (teacher) */}
         <Dialog open={teacherNew} onClose={() => setTeacherNew(false)} maxWidth="xs" fullWidth>
@@ -331,7 +450,17 @@ export default function TeamTab({ project }) {
           )}
 
           <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Members</Typography>
-          {myTeam.members.map((m) => <MemberRow key={m.id} m={m} />)}
+          {myTeam.members.map((m) => (
+            <MemberRow key={m.id} m={m}
+              action={meIsLeader && myTeam.members.length > 1 ? <RoleMenu m={m} team={myTeam} busy={busy} onRoles={changeRoles} /> : null} />
+          ))}
+          {myTeam.members.length > 1 && (
+            <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mt: 1 }}>
+              <StarRoundedIcon sx={{ fontSize: 13, verticalAlign: "middle", color: "warning.main" }} /> leader ·{" "}
+              <UploadFileRoundedIcon sx={{ fontSize: 13, verticalAlign: "middle", color: "primary.main" }} /> uploads the team's work
+              {meIsLeader && " — use ⋮ to hand over leadership or choose who submits."}
+            </Typography>
+          )}
 
           {data.can_self_organize && (
             <Button color="error" size="small" startIcon={<LogoutRoundedIcon />} sx={{ mt: 2 }} disabled={busy}
