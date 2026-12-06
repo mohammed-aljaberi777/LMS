@@ -26,6 +26,7 @@ import MeetingRoomRoundedIcon from "@mui/icons-material/MeetingRoomRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import VideocamRoundedIcon from "@mui/icons-material/VideocamRounded";
 
+import { useNavigate } from "react-router-dom";
 import {
   canJoinNow,
   getLiveSession,
@@ -121,6 +122,10 @@ export default function LiveSessionList({
   onEdit,
   emptyMessage = "No live sessions scheduled yet.",
 }) {
+  const navigate = useNavigate();
+  // JaaS rooms open INSIDE the LMS (/live/:id) with a personal ticket; other providers open in a new tab.
+  const join = (s) => (s.meeting_provider === "jaas" ? navigate(`/live/${s.id}`) : openSession(s));
+
   if (!sessions || sessions.length === 0) {
     return (
       <Box sx={{ py: 3, textAlign: "center" }}>
@@ -208,8 +213,8 @@ export default function LiveSessionList({
                     variant="contained"
                     size="small"
                     color={status === "live" ? "error" : "primary"}
-                    endIcon={<OpenInNewRoundedIcon />}
-                    onClick={() => openSession(s)}
+                    endIcon={s.meeting_provider === "jaas" ? <VideocamRoundedIcon /> : <OpenInNewRoundedIcon />}
+                    onClick={() => join(s)}
                   >
                     {status === "live" ? "Join live" : isOwner && !canJoinNow(s) ? "Open room" : "Join now"}
                   </Button>
@@ -223,8 +228,9 @@ export default function LiveSessionList({
                   </Tooltip>
                 )}
                 {isOwner && !inPerson && s.meeting_url && status !== "ended" && (
-                  <Tooltip title="Copy link">
-                    <IconButton size="small" onClick={() => navigator.clipboard?.writeText(s.meeting_url).then(() => onCopied?.())}>
+                  <Tooltip title={s.meeting_provider === "jaas" ? "Copy the class page link (students still need to log in)" : "Copy link"}>
+                    <IconButton size="small" onClick={() => navigator.clipboard?.writeText(
+                      s.meeting_provider === "jaas" ? `${window.location.origin}/live/${s.id}` : s.meeting_url).then(() => onCopied?.())}>
                       <ContentCopyRoundedIcon fontSize="small" />
                     </IconButton>
                   </Tooltip>

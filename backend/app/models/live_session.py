@@ -14,7 +14,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, HttpUrl, model_validator
 
 
-MeetingProvider = Literal["jitsi", "zoom", "google_meet", "teams", "other"]
+MeetingProvider = Literal["jaas", "jitsi", "zoom", "google_meet", "teams", "other"]
 SessionMode = Literal["online", "in_person"]
 LinkMode = Literal["auto", "custom"]  # auto = the system generates a Jitsi room
 
@@ -44,6 +44,8 @@ def detect_provider(url: str) -> MeetingProvider:
         return "google_meet"
     if "teams.microsoft.com" in u or "teams.live.com" in u:
         return "teams"
+    if "8x8.vc" in u:
+        return "jaas"
     if "jit.si" in u or "jitsi" in u:
         return "jitsi"
     return "other"
@@ -114,3 +116,19 @@ class LiveSessionResponse(BaseModel):
     location: Optional[str] = None
     reminders: list[int] = []
     created_at: datetime
+
+
+class JoinInfo(BaseModel):
+    """What the browser needs to open the class.
+    jaas     -> embed the meeting inside the LMS with this personal token
+    external -> just open `url` in a new tab (Zoom, Teams, public Jitsi...)"""
+    kind: Literal["jaas", "external"]
+    url: str
+    title: str
+    course_id: str
+    domain: Optional[str] = None      # jaas: "8x8.vc"
+    app_id: Optional[str] = None      # jaas: vpaas-magic-cookie-...
+    room: Optional[str] = None        # jaas: "<app_id>/<room>"
+    jwt: Optional[str] = None         # jaas: personal, short-lived ticket
+    is_moderator: bool = False
+    ends_at: datetime

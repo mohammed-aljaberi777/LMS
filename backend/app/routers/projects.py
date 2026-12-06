@@ -74,7 +74,7 @@ import os
 import random
 import secrets
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Optional
 
 from bson import ObjectId
@@ -84,6 +84,7 @@ from fastapi.responses import FileResponse
 from pymongo.errors import DuplicateKeyError
 
 from app.config import settings
+from app.services.email import app_link, queue_many, render
 
 from app.core.dependencies import get_current_user, require_instructor
 from app.database import (
@@ -240,6 +241,7 @@ def _to_response(p: dict[str, Any], course: dict[str, Any], user: dict[str, Any]
         topics_enabled=p.get("topics_enabled", False),
         topics_open_at=_utc(p.get("topics_open_at")),
         allow_custom_topics=p.get("allow_custom_topics", False),
+        ideas_close_at=_utc(p.get("ideas_close_at")),
         requires_topic=p.get("topics_enabled", False) or p.get("allow_custom_topics", False),
         milestones=[MilestoneOut(**{**m, "due_date": _utc(m["due_date"])}) for m in p.get("milestones", [])],
         is_published=p.get("is_published", False),
@@ -287,6 +289,7 @@ async def create_project(
         "topics_enabled": payload.topics_enabled,
         "topics_open_at": _utc(payload.topics_open_at),
         "allow_custom_topics": payload.allow_custom_topics,
+        "ideas_close_at": _utc(payload.ideas_close_at),
         "milestones": _build_milestones(payload.milestones, []),
         "is_published": payload.is_published,
         "published_at": now if payload.is_published else None,
@@ -380,6 +383,7 @@ async def update_project(
         "topics_enabled": payload.topics_enabled,
         "topics_open_at": _utc(payload.topics_open_at),
         "allow_custom_topics": payload.allow_custom_topics,
+        "ideas_close_at": _utc(payload.ideas_close_at),
         "milestones": milestones,
         "is_published": payload.is_published,
         "updated_at": now,
@@ -388,6 +392,8 @@ async def update_project(
         update["published_at"] = now
     if _utc(project.get("teams_lock_at")) != update["teams_lock_at"]:
         update["teams_auto_assigned_at"] = None  # new deadline → auto-placement runs again at the new time
+    if _utc(project.get("topics_open_at")) != update["topics_open_at"]:
+        update["ideas_reminder_sent"] = False    # new race time → remind the teacher again before it
     await projects_collection.update_one({"_id": project["_id"]}, {"$set": update})
     project.update(update)
     if first_publish and not project.get("announced"):
@@ -909,6 +915,40 @@ async def place_unassigned(project: dict[str, Any], course: dict[str, Any], acto
     return len(placements)
 
 
+async def remind_pending_ideas() -> None:
+    """Worker job: ~1 day before the topic race, remind the teacher about ideas still waiting (once per race time)."""
+    now = datetime.now(timezone.utc)
+    soon = await projects_collection.find({
+        "is_published": True, "allow_custom_topics": True, "topics_enabled": True,
+        "topics_open_at": {"$gt": now, "$lte": now + timedelta(hours=24)},
+        "ideas_reminder_sent": {"$ne": True},
+    }).to_list(None)
+    for project in soon:
+        claimed = await projects_collection.update_one(
+            {"_id": project["_id"], "ideas_reminder_sent": {"$ne": True}}, {"$set": {"ideas_reminder_sent": True}})
+        if claimed.modified_count == 0:
+            continue
+        pending = await project_topics_collection.find(
+            {"project_id": project["_id"], "kind": "proposal", "status": "pending"}, {"title": 1}).to_list(None)
+        course = await courses_collection.find_one({"_id": project["course_id"]})
+        if not pending or course is None:
+            continue
+        race = _utc(project["topics_open_at"])
+        await notify_user(course["instructor_id"], "new_project",
+                          f"{len(pending)} idea(s) for {project['title']} still wait for your review — the topic race starts {race:%d %b, %H:%M} UTC.",
+                          course_id=course["_id"], link=f"/projects/{project['_id']}")
+        await _email_users(
+            [course["instructor_id"]],
+            f"Reminder: {len(pending)} project idea(s) waiting — race starts {race:%d %b, %H:%M} UTC",
+            "Ideas waiting for your review",
+            [f"The topic race for {project['title']} starts on {race:%d %b %Y, %H:%M} UTC.",
+             f"These ideas are still waiting: " + ", ".join(f"“{p['title']}”" for p in pending) + ".",
+             "Reviewing them before the race lets those teams know whether they need to race. "
+             "(If you don't, they can still race — taking a topic withdraws their idea.)"],
+            button=("Review the ideas", app_link(f"/projects/{project['_id']}")),
+        )
+
+
 async def auto_assign_after_deadline() -> None:
     """Worker job: when a project's teams deadline passes, place everyone still without a team."""
     now = datetime.now(timezone.utc)
@@ -962,6 +1002,19 @@ def _topics_open(project: dict[str, Any]) -> bool:
     return opens is None or datetime.now(timezone.utc) >= opens
 
 
+def _ideas_closed(project: dict[str, Any]) -> bool:
+    closes = _utc(project.get("ideas_close_at"))
+    return closes is not None and datetime.now(timezone.utc) >= closes
+
+
+async def _email_users(user_ids: list[ObjectId], subject: str, title: str, paragraphs: list[str],
+                       button: Optional[tuple[str, str]] = None, kind: str = "project") -> None:
+    """Queue one email per user (the worker sends them; safe mode / domains apply as usual)."""
+    users = await users_collection.find({"_id": {"$in": list(user_ids)}}, {"email": 1}).to_list(None)
+    html_body, text_body = render(title, paragraphs, button)
+    await queue_many([u.get("email") for u in users], subject, html_body, text_body, kind=kind)
+
+
 async def _topic_or_404(topic_id: str) -> dict[str, Any]:
     topic = await project_topics_collection.find_one({"_id": _oid(topic_id, "topic id")})
     if topic is None:
@@ -1011,6 +1064,7 @@ async def _topics_response(project: dict[str, Any], course: dict[str, Any], user
     has_pending = any(p["status"] == "pending" for p in my_props)
     locked = bool(project.get("topics_locked"))
     is_open = _topics_open(project)
+    ideas_closed = _ideas_closed(project)
 
     return TopicsResponse(
         project_id=str(project["_id"]),
@@ -1018,6 +1072,9 @@ async def _topics_response(project: dict[str, Any], course: dict[str, Any], user
         allow_custom_topics=project.get("allow_custom_topics", False),
         is_open=is_open,
         opens_at=_utc(project.get("topics_open_at")),
+        ideas_close_at=_utc(project.get("ideas_close_at")),
+        ideas_closed=ideas_closed,
+        pending_ideas=sum(1 for p in proposals if p["status"] == "pending") if manage else 0,
         server_now=datetime.now(timezone.utc),
         locked=locked,
         can_manage=manage,
@@ -1026,9 +1083,10 @@ async def _topics_response(project: dict[str, Any], course: dict[str, Any], user
         is_leader=bool(team and team.get("leader_id") == user["_id"]),
         my_topic=my_topic,
         my_proposals=[_proposal_out(p, names) for p in sorted(my_props, key=lambda p: p["created_at"], reverse=True)],
-        can_claim=bool(team and not team.get("topic_id") and project.get("topics_enabled") and is_open and not locked and not has_pending),
+        # A pending idea no longer blocks the race: claiming a topic simply withdraws it.
+        can_claim=bool(team and not team.get("topic_id") and project.get("topics_enabled") and is_open and not locked),
         can_propose=bool(team and team.get("leader_id") == user["_id"] and not team.get("topic_id")
-                         and project.get("allow_custom_topics") and not locked and not has_pending),
+                         and project.get("allow_custom_topics") and not locked and not has_pending and not ideas_closed),
         topics=[TopicOut(
             id=str(d["_id"]), title=d["title"], description=d.get("description"),
             capacity=d["capacity"], taken_count=d.get("taken_count", 0),
@@ -1124,23 +1182,43 @@ async def review_proposal(topic_id: str, payload: ProposalReview, user: Annotate
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Tell the team why — add a comment when rejecting.")
     now = datetime.now(timezone.utc)
     team_id = topic["proposed_by_team"]
+    # 1) Decide — only if the idea is STILL pending (the team may have withdrawn it,
+    #    or taken a topic in the race, a second ago).
+    decided = await project_topics_collection.update_one(
+        {"_id": topic["_id"], "status": "pending"},
+        {"$set": {"status": "approved" if payload.approve else "rejected", "taken_count": 1 if payload.approve else 0,
+                  "review_comment": comment, "reviewed_at": now, "reviewed_by": user["_id"]}},
+    )
+    if decided.modified_count == 0:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This idea is no longer waiting — the team withdrew it or took a topic.")
     if payload.approve:
-        # The team must still be without a topic (atomic).
+        # 2) Give it to the team — only if it still has no topic (atomic).
         got = await project_teams_collection.update_one(
             {"_id": team_id, "topic_id": None},
             {"$set": {"topic_id": topic["_id"], "topic_claimed_at": now}},
         )
         if got.matched_count == 0:
-            raise HTTPException(status.HTTP_409_CONFLICT, "This team already has a topic.")
-    await project_topics_collection.update_one(
-        {"_id": topic["_id"]},
-        {"$set": {"status": "approved" if payload.approve else "rejected", "taken_count": 1 if payload.approve else 0,
-                  "review_comment": comment, "reviewed_at": now, "reviewed_by": user["_id"]}},
-    )
+            await project_topics_collection.update_one(
+                {"_id": topic["_id"]}, {"$set": {"status": "withdrawn", "taken_count": 0, "review_comment": None}})
+            raise HTTPException(status.HTTP_409_CONFLICT, "This team already took a topic in the race.")
     msg = (f"Your idea \"{topic['title']}\" was approved for {project['title']}. You can start working!"
            if payload.approve else f"Your idea \"{topic['title']}\" needs changes: {comment}")
-    for sid in await _team_members(team_id):
+    members = await _team_members(team_id)
+    for sid in members:
         await notify_user(sid, "new_project", msg, course_id=course["_id"], link=f"/projects/{project['_id']}")
+    race = _utc(project.get("topics_open_at"))
+    if payload.approve:
+        paras = [f"Good news — your teacher approved your idea “{topic['title']}” for {project['title']}.",
+                 "It is now your team's topic, so you don't need to join the topic race. You can start working!"]
+    else:
+        paras = [f"Your teacher reviewed your idea “{topic['title']}” for {project['title']} and asked for changes:",
+                 f"“{comment}”",
+                 ("You can send an improved idea" + (f" before {_utc(project['ideas_close_at']):%d %b %Y, %H:%M} UTC"
+                                                    if project.get("ideas_close_at") and not _ideas_closed(project) else "")
+                  + (f", or pick a topic when the race starts on {race:%d %b %Y, %H:%M} UTC." if race else ", or pick a topic from the list."))]
+    await _email_users(members, f"Your project idea was {'approved' if payload.approve else 'reviewed'}: {topic['title']}",
+                       "Idea approved 🎉" if payload.approve else "Your idea needs changes", paras,
+                       button=("Open the project", app_link(f"/projects/{project['_id']}")))
     return await _topics_response(project, course, user)
 
 
@@ -1168,8 +1246,6 @@ async def claim_topic(topic_id: str, user: Annotated[dict[str, Any], Depends(get
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This project doesn't use a topic list.")
     if not _topics_open(project):
         raise HTTPException(status.HTTP_409_CONFLICT, "Topic picking hasn't opened yet.")
-    if await project_topics_collection.find_one({"proposed_by_team": team["_id"], "status": "pending"}, {"_id": 1}):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Withdraw your pending idea first.")
 
     now = datetime.now(timezone.utc)
     # 1) Reserve the team's single topic slot — only if it's empty.
@@ -1188,6 +1264,12 @@ async def claim_topic(topic_id: str, user: Annotated[dict[str, Any], Depends(get
         await project_teams_collection.update_one({"_id": team["_id"], "topic_id": topic["_id"]},
                                                   {"$set": {"topic_id": None, "topic_claimed_at": None, "topic_claimed_by": None}})
         raise HTTPException(status.HTTP_409_CONFLICT, "Sorry — this topic was just taken by another team.")
+
+    # A team that was still waiting for its own idea raced and won a topic → the idea is withdrawn.
+    await project_topics_collection.update_many(
+        {"proposed_by_team": team["_id"], "kind": "proposal", "status": "pending"},
+        {"$set": {"status": "withdrawn", "review_comment": "Withdrawn automatically — the team took a topic in the race."}},
+    )
 
     for sid in await _team_members(team["_id"]):
         if sid != user["_id"]:
@@ -1223,6 +1305,8 @@ async def propose_topic(project_id: str, payload: ProposalIn, user: Annotated[di
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This project doesn't accept own ideas.")
     if team.get("leader_id") != user["_id"]:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team leader can send your team's idea.")
+    if _ideas_closed(project):
+        raise HTTPException(status.HTTP_409_CONFLICT, "The deadline for own ideas has passed — pick a topic from the list.")
     if team.get("topic_id"):
         raise HTTPException(status.HTTP_409_CONFLICT, "Your team already has a topic.")
     if await project_topics_collection.find_one({"proposed_by_team": team["_id"], "status": "pending"}, {"_id": 1}):
@@ -1237,6 +1321,17 @@ async def propose_topic(project_id: str, payload: ProposalIn, user: Annotated[di
     await notify_user(course["instructor_id"], "new_project",
                       f"{team['name']} proposed an idea for {project['title']}: \"{doc['title']}\"",
                       course_id=course["_id"], link=f"/projects/{project['_id']}")
+    race = _utc(project.get("topics_open_at"))
+    await _email_users(
+        [course["instructor_id"]],
+        f"New project idea to review: {doc['title']}",
+        "A team proposed its own project idea",
+        [f"{team['name']} ({course.get('title', '')} · {project['title']}) sent an idea and is waiting for your decision:",
+         f"“{doc['title']}” — {doc['description']}",
+         (f"Please review it before the topic race starts on {race:%d %b %Y, %H:%M} UTC, so the team knows whether to race."
+          if race else "Please approve it or ask for changes so the team can start.")],
+        button=("Review the idea", app_link(f"/projects/{project['_id']}")),
+    )
     return await _topics_response(project, course, user)
 
 

@@ -48,6 +48,7 @@ class _ProjectFields(BaseModel):
     topics_enabled: bool = False
     topics_open_at: Optional[datetime] = None  # topic race starts at this moment
     allow_custom_topics: bool = False          # teams can propose their own idea (needs approval)
+    ideas_close_at: Optional[datetime] = None  # last moment to send an own idea (must be before the race)
     milestones: list[MilestoneIn] = Field(..., min_length=1, max_length=10)
 
     @model_validator(mode="after")
@@ -61,6 +62,11 @@ class _ProjectFields(BaseModel):
             raise ValueError("Two milestones have the same title.")
         if not self.topics_enabled:
             self.topics_open_at = None
+        if not self.allow_custom_topics:
+            self.ideas_close_at = None
+        # Ideas are reviewed BEFORE the race, so nobody loses the race while waiting.
+        if self.ideas_close_at and self.topics_open_at and self.ideas_close_at > self.topics_open_at:
+            raise ValueError("The deadline for own ideas must be before the topic race starts.")
         return self
 
 
@@ -235,6 +241,9 @@ class TopicsResponse(BaseModel):
     allow_custom_topics: bool
     is_open: bool                 # race started (or no start time)
     opens_at: Optional[datetime] = None
+    ideas_close_at: Optional[datetime] = None
+    ideas_closed: bool = False    # the deadline for own ideas has passed
+    pending_ideas: int = 0        # teacher: ideas waiting for review
     server_now: datetime          # lets the browser fix its clock for the countdown
     locked: bool                  # teacher froze topic choices
     can_manage: bool
@@ -493,6 +502,7 @@ class ProjectResponse(BaseModel):
     topics_enabled: bool
     topics_open_at: Optional[datetime] = None
     allow_custom_topics: bool = False
+    ideas_close_at: Optional[datetime] = None
     requires_topic: bool = False  # true if topics are used at all → approved topic needed before submitting
     milestones: list[MilestoneOut]
     is_published: bool

@@ -25,6 +25,15 @@ class Settings(BaseSettings):
     # Public Jitsi by default; a university can point this at its own Jitsi server.
     JITSI_BASE_URL: str = "https://meet.jit.si"
 
+    # JaaS (Jitsi as a Service, by 8x8). When all three are set, generated rooms
+    # use JaaS: the meeting opens inside the LMS, only enrolled students get in,
+    # names come from their accounts and the teacher is always the moderator.
+    # Empty = fall back to public Jitsi (JITSI_BASE_URL).
+    JAAS_APP_ID: str = ""                 # vpaas-magic-cookie-...
+    JAAS_KID: str = ""                    # vpaas-magic-cookie-.../abc123  (API key id)
+    JAAS_PRIVATE_KEY_PATH: str = "jaas_private.pem"  # NEVER commit this file
+    JAAS_DOMAIN: str = "8x8.vc"
+
     # Email
     #   console = print emails in the terminal (development, nothing is sent)
     #   smtp    = really send them (Gmail with an App Password, Brevo, ...)

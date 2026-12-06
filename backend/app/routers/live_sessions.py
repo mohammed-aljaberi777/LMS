@@ -30,12 +30,14 @@ from app.database import (
     live_sessions_collection,
 )
 from app.models.live_session import (
+    JoinInfo,
     LiveSessionCreate,
     LiveSessionResponse,
     LiveSessionUpdate,
     detect_provider,
 )
-from app.services.meetings import generate_meeting_url
+from app.config import settings
+from app.services.meetings import generate_meeting, jaas_enabled, jaas_room, make_jaas_token
 from app.services.reminders import already_passed, broadcast
 from app.services.notifications import notify_course_students
 
@@ -156,8 +158,7 @@ async def create_live_session(
     if payload.mode == "in_person":
         meeting_url, provider = None, None
     elif payload.link_mode == "auto":
-        meeting_url = generate_meeting_url(course["title"], payload.title)
-        provider = "jitsi"
+        meeting_url, provider = generate_meeting(course["title"], payload.title)
     else:
         meeting_url = str(payload.meeting_url)
         provider = detect_provider(meeting_url)
@@ -298,8 +299,8 @@ async def update_live_session(
         keep = s.get("mode", "online") == "online" and s.get("link_mode") == "auto" and s.get("meeting_url")
         if not keep:
             course = await courses_collection.find_one({"_id": s["course_id"]}, {"title": 1})
-            update["meeting_url"] = generate_meeting_url((course or {}).get("title", ""), update.get("title", s["title"]))
-            update["meeting_provider"] = "jitsi"
+            update["meeting_url"], update["meeting_provider"] = generate_meeting(
+                (course or {}).get("title", ""), update.get("title", s["title"]))
         update.update({"mode": "online", "link_mode": "auto", "location": None})
 
     old_start = s["start_time"].replace(tzinfo=timezone.utc) if s["start_time"].tzinfo is None else s["start_time"]
@@ -373,7 +374,56 @@ async def regenerate_link(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                             detail="Only sessions with an automatically generated link can get a new one.")
     course = await courses_collection.find_one({"_id": s["course_id"]}, {"title": 1})
-    url = generate_meeting_url((course or {}).get("title", ""), s["title"])
-    await live_sessions_collection.update_one({"_id": s_oid}, {"$set": {"meeting_url": url}})
-    s["meeting_url"] = url
+    url, provider = generate_meeting((course or {}).get("title", ""), s["title"])
+    await live_sessions_collection.update_one({"_id": s_oid}, {"$set": {"meeting_url": url, "meeting_provider": provider}})
+    s["meeting_url"], s["meeting_provider"] = url, provider
     return _session_to_response(s, instructor)
+
+
+@router.get(
+    "/live-sessions/{session_id}/join",
+    response_model=JoinInfo,
+    summary="Join a class: a personal JaaS ticket (embedded meeting) or the external link",
+)
+async def join_live_session(
+    session_id: str,
+    current_user: Annotated[dict[str, Any], Depends(get_current_user)],
+) -> JoinInfo:
+    """
+    Same rules as the link itself: teacher/admin any time, enrolled students
+    from 10 minutes before the start until the end.
+    For JaaS rooms the server signs a JWT for THIS user only:
+      - their real name (they can't pretend to be someone else)
+      - moderator = the course teacher, never a student
+      - valid for this room only, and only until the class ends (+15 min)
+    """
+    s_oid = _parse_object_id(session_id, "session id")
+    s = await live_sessions_collection.find_one({"_id": s_oid})
+    if s is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Live session not found.")
+    if not await _user_can_view_course(s["course_id"], current_user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You must be enrolled in this course to join.")
+    if s.get("mode", "online") != "online" or not s.get("meeting_url"):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This class has no online meeting.")
+    start = s["start_time"].replace(tzinfo=timezone.utc) if s["start_time"].tzinfo is None else s["start_time"]
+    end = start + timedelta(minutes=s["duration_minutes"])
+    if not _can_see_link(s, current_user, start):
+        now = datetime.now(timezone.utc)
+        msg = ("This class has ended." if now >= end else
+               f"You can join from {JOIN_EARLY_MINUTES} minutes before the start.")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, msg)
+
+    base = {"url": s["meeting_url"], "title": s["title"], "course_id": str(s["course_id"]), "ends_at": end}
+    room = jaas_room(s["meeting_url"]) if s.get("meeting_provider") == "jaas" else None
+    if room is None or not jaas_enabled():
+        return JoinInfo(kind="external", **base)
+
+    is_teacher = current_user["role"] == "admin" or s["instructor_id"] == current_user["_id"]
+    # Students: valid until the class ends (+15 min). The teacher may open the room
+    # early to prepare, so their ticket lasts at least 1 hour from now.
+    expires = end.timestamp() + 15 * 60
+    if is_teacher:
+        expires = max(expires, datetime.now(timezone.utc).timestamp() + 3600)
+    token = make_jaas_token(user=current_user, room=room, moderator=is_teacher, expires_at=expires)
+    return JoinInfo(kind="jaas", domain=settings.JAAS_DOMAIN, app_id=settings.JAAS_APP_ID,
+                    room=f"{settings.JAAS_APP_ID}/{room}", jwt=token, is_moderator=is_teacher, **base)

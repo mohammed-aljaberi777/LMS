@@ -46,6 +46,7 @@ import AdminEmailsPage from "./pages/AdminEmailsPage";
 import VerifyEmailPage from "./pages/VerifyEmailPage";
 import AdminGradeCorrectionsPage from "./pages/AdminGradeCorrectionsPage";
 import AdminCourseGradesPage from "./pages/AdminCourseGradesPage";
+import LiveRoomPage from "./pages/LiveRoomPage";
 
 export default function App() {
   return (
@@ -80,6 +81,7 @@ export default function App() {
           <Route path="/courses/:courseId/grades" element={<GradebookPage />} />
           <Route path="/my-grades/:courseId" element={<MyCourseGradesPage />} />
           <Route path="/projects/:projectId" element={<ProjectPage />} />
+          <Route path="/live/:sessionId" element={<LiveRoomPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/admin/users" element={<AdminUsersPage />} />

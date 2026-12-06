@@ -53,7 +53,7 @@ function initialState(p) {
   if (!p)
     return {
       title: "", description: "", kind: "group", min: "3", max: "5", formation: "self",
-      lockAt: "", topicsEnabled: false, topicsOpenAt: "", allowCustom: false,
+      lockAt: "", topicsEnabled: false, topicsOpenAt: "", allowCustom: false, ideasCloseAt: "",
       milestones: [newMilestone("Proposal", 14, 10), newMilestone("Final submission", 60, 90)],
     };
   const kind = p.team_max === 1 ? "individual" : p.team_min === 2 && p.team_max === 2 ? "pairs" : "group";
@@ -61,7 +61,7 @@ function initialState(p) {
     title: p.title, description: p.description, kind,
     min: String(p.team_min), max: String(p.team_max), formation: p.formation,
     lockAt: toLocalInput(p.teams_lock_at), topicsEnabled: p.topics_enabled, topicsOpenAt: toLocalInput(p.topics_open_at),
-    allowCustom: Boolean(p.allow_custom_topics),
+    allowCustom: Boolean(p.allow_custom_topics), ideasCloseAt: toLocalInput(p.ideas_close_at),
     milestones: p.milestones.map((m) => ({
       key: `m${++mk}`, id: m.id, title: m.title, description: m.description || "", due: toLocalInput(m.due_date), points: String(m.max_points),
     })),
@@ -106,6 +106,8 @@ export default function ProjectFormDialog({ open, onClose, project, onSubmit }) 
     }
     const titles = f.milestones.map((m) => m.title.trim().toLowerCase());
     if (new Set(titles).size !== titles.length) return "Two milestones have the same title.";
+    if (f.allowCustom && f.topicsEnabled && f.ideasCloseAt && f.topicsOpenAt && new Date(f.ideasCloseAt) > new Date(f.topicsOpenAt))
+      return "The deadline for own ideas must be before the topic race starts.";
     return null;
   }
 
@@ -126,6 +128,7 @@ export default function ProjectFormDialog({ open, onClose, project, onSubmit }) 
         topics_enabled: f.topicsEnabled,
         topics_open_at: f.topicsEnabled ? fromLocalInput(f.topicsOpenAt) : null,
         allow_custom_topics: f.allowCustom,
+        ideas_close_at: f.allowCustom ? fromLocalInput(f.ideasCloseAt) : null,
         milestones: f.milestones.map((m) => ({
           id: m.id,
           title: m.title.trim(),
@@ -228,8 +231,16 @@ export default function ProjectFormDialog({ open, onClose, project, onSubmit }) 
               label={<Typography sx={{ fontWeight: 600 }}>{f.kind === "individual" ? "Students" : "Teams"} can propose their own idea</Typography>}
             />
             <Typography variant="body2" sx={{ color: "text.secondary", ml: 6 }}>
-              You approve or reject each idea. Nobody can submit a milestone until their topic is approved.
+              You approve or reject each idea (you get an email for each one). Nobody can submit a milestone until their topic is approved.
             </Typography>
+            {f.allowCustom && (
+              <TextField label="Own ideas deadline (optional)" type="datetime-local" size="small" value={f.ideasCloseAt}
+                onChange={(e) => set({ ideasCloseAt: e.target.value })} sx={{ mt: 1.5, ml: 6, width: 280 }}
+                slotProps={{ inputLabel: { shrink: true } }}
+                helperText={f.topicsEnabled
+                  ? "Set it before the race opens and leave yourself time to review — teams then know whether they need to race."
+                  : "After this, no new ideas can be sent."} />
+            )}
           </Box>
 
           <Divider />

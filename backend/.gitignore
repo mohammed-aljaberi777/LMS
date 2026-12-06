@@ -15,3 +15,7 @@ uploads/
 .idea/
 .vscode/
 .DS_Store
+
+# JaaS private key (secret!)
+*.pem
+*.key

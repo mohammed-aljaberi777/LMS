@@ -191,7 +191,11 @@ export default function TopicsTab({ project }) {
           <Button
             variant="contained"
             disabled={!data.can_claim || full || Boolean(busy)}
-            onClick={() => run(t.id, () => claimTopic(t.id), `"${t.title}" is yours!`)}
+            onClick={() => {
+              const waiting = data.my_proposals.find((p) => p.status === "pending");
+              if (waiting && !window.confirm(`Your idea "${waiting.title}" is still waiting for approval. Claiming "${t.title}" withdraws it. Continue?`)) return;
+              run(t.id, () => claimTopic(t.id), `"${t.title}" is yours!`);
+            }}
           >
             {busy === t.id ? <CircularProgress size={20} color="inherit" /> : full ? "No spots left" : "Claim"}
           </Button>
@@ -257,6 +261,10 @@ export default function TopicsTab({ project }) {
               )}
               <Chip label={`${data.teams_without_topic.length} teams without a topic`} color={data.teams_without_topic.length ? "warning" : "success"} variant="outlined" />
               {pending.length > 0 && <Chip color="warning" label={`${pending.length} idea(s) to review`} />}
+              {data.allow_custom_topics && data.ideas_close_at && (
+                <Chip icon={<LightbulbRoundedIcon />} variant="outlined"
+                  label={data.ideas_closed ? "Own ideas closed" : `Ideas until ${new Date(data.ideas_close_at).toLocaleString()}`} />
+              )}
             </Stack>
             <Button size="small" variant={data.locked ? "outlined" : "contained"} startIcon={data.locked ? <LockOpenRoundedIcon /> : <LockRoundedIcon />}
               disabled={Boolean(busy)} onClick={() => run("x", () => lockTopics(project.id, !data.locked), data.locked ? "Topic choices unlocked." : "Topic choices locked.")}>
@@ -269,6 +277,13 @@ export default function TopicsTab({ project }) {
             </Typography>
           )}
         </Paper>
+
+        {pending.length > 0 && data.topics_enabled && !data.is_open && (
+          <Alert severity="warning" icon={<HourglassTopRoundedIcon />}>
+            {pending.length} idea{pending.length > 1 ? "s are" : " is"} waiting for your decision. Review {pending.length > 1 ? "them" : "it"} before
+            the race starts{data.opens_at ? ` (${new Date(data.opens_at).toLocaleString()})` : ""} so those teams know whether they need to race.
+          </Alert>
+        )}
 
         {data.allow_custom_topics && (
           <Section title={`Own ideas${pending.length ? ` · ${pending.length} waiting` : ""}`} icon={<LightbulbRoundedIcon color="primary" />}>
@@ -384,7 +399,8 @@ export default function TopicsTab({ project }) {
         </Paper>
       ) : pendingMine ? (
         <Alert severity="warning" icon={<HourglassTopRoundedIcon />}>
-          Your idea <strong>"{pendingMine.title}"</strong> is waiting for the teacher's approval. You can't submit milestones until a topic is approved.
+          Your idea <strong>"{pendingMine.title}"</strong> is waiting for the teacher's approval — you'll get an email with the answer.
+          {data.topics_enabled && " If the race starts before that, you can still race: claiming a topic withdraws your idea."}
         </Alert>
       ) : (
         data.my_team_id && (
@@ -425,7 +441,10 @@ export default function TopicsTab({ project }) {
         <Section title="Propose your own idea" icon={<LightbulbRoundedIcon color="primary" />}>
           {data.can_propose && (
             <Stack spacing={1.5} sx={{ mb: data.my_proposals.length ? 2.5 : 0 }}>
-              <Typography variant="body2" sx={{ color: "text.secondary" }}>Your teacher must approve it before you can start.</Typography>
+              <Typography variant="body2" sx={{ color: "text.secondary" }}>
+                Your teacher must approve it before you can start.
+                {data.ideas_close_at && <> Send it before <strong>{new Date(data.ideas_close_at).toLocaleString()}</strong>.</>}
+              </Typography>
               <TextField label="Title" size="small" value={propose.title} onChange={(e) => setPropose({ ...propose, title: e.target.value })}
                 slotProps={{ htmlInput: { maxLength: 120 } }} />
               <TextField label="Describe your idea" multiline minRows={3} value={propose.description}
@@ -448,6 +467,7 @@ export default function TopicsTab({ project }) {
           {!data.can_propose && data.my_proposals.length === 0 && (
             <Typography variant="body2" sx={{ color: "text.secondary" }}>
               {data.my_topic ? "Your team already has a topic."
+                : data.ideas_closed ? `The deadline for own ideas passed on ${new Date(data.ideas_close_at).toLocaleString()} — pick a topic from the list.`
                 : !data.is_leader ? "Only your team leader can send your team's idea."
                 : "Proposals are closed right now."}
             </Typography>

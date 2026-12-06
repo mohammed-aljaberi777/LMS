@@ -36,6 +36,12 @@ export async function updateLiveSession(sessionId, payload) {
   return data;
 }
 
+// Personal join info: { kind: "jaas", domain, room, jwt, ... } or { kind: "external", url }.
+export async function getJoinInfo(sessionId) {
+  const { data } = await api.get(`/live-sessions/${sessionId}/join`);
+  return data;
+}
+
 export async function regenerateSessionLink(sessionId) {
   const { data } = await api.post(`/live-sessions/${sessionId}/new-link`);
   return data;
@@ -64,6 +70,7 @@ export function canJoinNow(session, now = new Date()) {
 }
 
 const PROVIDER_LABEL = {
+  jaas: "LMS Classroom (JaaS)",
   jitsi: "Jitsi Meet",
   zoom: "Zoom",
   google_meet: "Google Meet",
