@@ -42,6 +42,16 @@ export async function getJoinInfo(sessionId) {
   return data;
 }
 
+// Teacher: automatic attendance (JaaS webhooks) + corrections.
+export async function getAttendance(sessionId) {
+  const { data } = await api.get(`/live-sessions/${sessionId}/attendance`);
+  return data;
+}
+export async function setAttendance(sessionId, studentId, status, note = null) {
+  const { data } = await api.put(`/live-sessions/${sessionId}/attendance/${studentId}`, { status, note });
+  return data;
+}
+
 export async function regenerateSessionLink(sessionId) {
   const { data } = await api.post(`/live-sessions/${sessionId}/new-link`);
   return data;

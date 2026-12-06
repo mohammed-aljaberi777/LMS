@@ -40,6 +40,8 @@ project_topics_collection = db["project_topics"]           # topics for the topi
 project_submissions_collection = db["project_submissions"] # one per (team, milestone)
 project_peer_reviews_collection = db["project_peer_reviews"] # one per (round, rater, ratee)
 email_outbox_collection = db["email_outbox"]               # every email: queued → sent / skipped / failed
+attendance_events_collection = db["attendance_events"]     # JaaS webhooks: who joined / left which class, when
+attendance_overrides_collection = db["attendance_overrides"] # teacher corrections, one per (session, student)
 
 
 async def create_indexes() -> None:
@@ -88,6 +90,10 @@ async def create_indexes() -> None:
     await project_peer_reviews_collection.create_index("project_id")
     await email_outbox_collection.create_index([("status", 1), ("next_attempt_at", 1)])
     await email_outbox_collection.create_index([("created_at", -1)])
+    # JaaS may send the same webhook twice → the idempotency key makes the 2nd insert fail (ignored).
+    await attendance_events_collection.create_index("idempotency_key", unique=True)
+    await attendance_events_collection.create_index([("session_id", 1), ("at", 1)])
+    await attendance_overrides_collection.create_index([("session_id", 1), ("student_id", 1)], unique=True)
 
 
 # Default categories seeded on startup. Idempotent — only inserts missing names.

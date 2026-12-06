@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     JAAS_KID: str = ""                    # vpaas-magic-cookie-.../abc123  (API key id)
     JAAS_PRIVATE_KEY_PATH: str = "jaas_private.pem"  # NEVER commit this file
     JAAS_DOMAIN: str = "8x8.vc"
+    # Attendance: the signing secret of the webhook endpoint (JaaS console → Webhooks → Reveal secret).
+    # Empty = webhooks are refused (nobody can post fake attendance).
+    JAAS_WEBHOOK_SECRET: str = ""
 
     # Email
     #   console = print emails in the terminal (development, nothing is sent)

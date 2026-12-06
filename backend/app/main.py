@@ -26,6 +26,7 @@ from app.routers import grading_settings as grading_settings_router
 from app.routers import gradebooks as gradebooks_router
 from app.routers import projects as projects_router
 from app.routers import emails as emails_router
+from app.routers import attendance as attendance_router
 from app.routers import live_sessions as live_sessions_router
 from app.routers import materials as materials_router
 from app.routers import me as me_router
@@ -72,6 +73,7 @@ app.include_router(grading_settings_router.router)
 app.include_router(gradebooks_router.router)
 app.include_router(projects_router.router)
 app.include_router(emails_router.router)
+app.include_router(attendance_router.router)
 app.include_router(me_router.router)
 
 # Static mount for course thumbnails (no auth needed; thumbnails are public).

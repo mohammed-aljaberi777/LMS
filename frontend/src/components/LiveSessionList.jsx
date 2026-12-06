@@ -26,7 +26,10 @@ import MeetingRoomRoundedIcon from "@mui/icons-material/MeetingRoomRounded";
 import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
 import VideocamRoundedIcon from "@mui/icons-material/VideocamRounded";
 
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
+import AttendanceDialog from "./AttendanceDialog";
 import {
   canJoinNow,
   getLiveSession,
@@ -123,6 +126,7 @@ export default function LiveSessionList({
   emptyMessage = "No live sessions scheduled yet.",
 }) {
   const navigate = useNavigate();
+  const [attendanceFor, setAttendanceFor] = useState(null);
   // JaaS rooms open INSIDE the LMS (/live/:id) with a personal ticket; other providers open in a new tab.
   const join = (s) => (s.meeting_provider === "jaas" ? navigate(`/live/${s.id}`) : openSession(s));
 
@@ -227,6 +231,13 @@ export default function LiveSessionList({
                     </span>
                   </Tooltip>
                 )}
+                {isOwner && !inPerson && status !== "upcoming" && (
+                  <Tooltip title="Attendance">
+                    <IconButton size="small" color="primary" onClick={() => setAttendanceFor(s)}>
+                      <FactCheckRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                )}
                 {isOwner && !inPerson && s.meeting_url && status !== "ended" && (
                   <Tooltip title={s.meeting_provider === "jaas" ? "Copy the class page link (students still need to log in)" : "Copy link"}>
                     <IconButton size="small" onClick={() => navigator.clipboard?.writeText(
@@ -265,6 +276,7 @@ export default function LiveSessionList({
           </Box>
         );
       })}
+      <AttendanceDialog session={attendanceFor} onClose={() => setAttendanceFor(null)} />
     </Stack>
   );
 }
