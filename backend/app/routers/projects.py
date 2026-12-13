@@ -85,6 +85,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.config import settings
 from app.services.email import app_link, queue_many, render
+from app.services.trash import linked_in_gradebook, move_to_trash
 
 from app.core.dependencies import get_current_user, require_instructor
 from app.database import (
@@ -405,20 +406,24 @@ async def update_project(
 @router.delete(
     "/projects/{project_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete a project and all its teams, topics and submissions (course owner)",
+    summary="Move a project to the trash (course owner) — restorable",
 )
 async def delete_project(
     project_id: str,
     user: Annotated[dict[str, Any], Depends(require_instructor)],
 ) -> None:
+    """Moves the project to the TRASH: teams, topics and submissions stay and come back with Restore."""
     project = await _get_project_or_404(project_id)
     course = await _get_course_or_404(project["course_id"])
     _require_owner(course, user)
-    pid = project["_id"]
-    for coll in (project_submissions_collection, project_topics_collection,
-                 project_memberships_collection, project_teams_collection):
-        await coll.delete_many({"project_id": pid})
-    await projects_collection.delete_one({"_id": pid})
+    used_by = await linked_in_gradebook(course["_id"], project_id=str(project["_id"]))
+    if used_by:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"The gradebook item \"{used_by}\" uses this project — unlink it in Grades first, otherwise final grades would change.")
+    teams = await project_teams_collection.count_documents({"project_id": project["_id"]})
+    subs = await project_submissions_collection.count_documents({"project_id": project["_id"], "no_submission": {"$ne": True}})
+    await move_to_trash("project", project, user, course_id=course["_id"], title=project["title"],
+                        owner_id=course["instructor_id"], summary=f"{teams} teams · {subs} submissions")
 
 
 
@@ -467,16 +472,18 @@ async def _insert_team(project: dict[str, Any], name: str, creator: ObjectId, wi
     raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Could not create the team, try again.")
 
 
-async def _add_member(project: dict[str, Any], team: dict[str, Any], student_id: ObjectId, *, enforce_max: bool = True) -> None:
+async def _add_member(project: dict[str, Any], team: dict[str, Any], student_id: ObjectId, *,
+                      enforce_max: bool = True, extra: int = 0) -> None:
     """
     Atomically take a seat, then record the membership.
-      1) member_count += 1 ONLY IF member_count < team_max   (no overfilling)
+      1) member_count += 1 ONLY IF member_count < team_max + extra   (no overfilling;
+         extra=1 = the teacher allowed ONE member over the maximum, never more)
       2) insert membership — the unique index rejects a 2nd team in the same project
     If step 2 fails, step 1 is undone.
     """
     cond: dict[str, Any] = {"_id": team["_id"]}
     if enforce_max:
-        cond["member_count"] = {"$lt": project["team_max"]}
+        cond["member_count"] = {"$lt": project["team_max"] + extra}
     seat = await project_teams_collection.update_one(cond, {"$inc": {"member_count": 1}})
     if seat.modified_count == 0:
         raise HTTPException(status.HTTP_409_CONFLICT, "This team is already full.")
@@ -810,15 +817,18 @@ async def teacher_move_student(project_id: str, payload: MoveStudent,
     old = await project_memberships_collection.find_one({"project_id": project["_id"], "student_id": sid})
     if old and target and old["team_id"] == target["_id"]:
         return await _teams_response(project, course, user)
-    if target and target.get("member_count", 0) >= project["team_max"] and not payload.allow_over_max:
-        raise HTTPException(status.HTTP_409_CONFLICT, "That team is already full.")
+    limit = project["team_max"] + (1 if payload.allow_over_max else 0)  # one extra member at most
+    if target and target.get("member_count", 0) >= limit:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "That team already has one extra member — choose another team." if payload.allow_over_max
+                            else "That team is already full.")
     if old:
         await _remove_member(old["team_id"], sid)
         if not target:
             await notify_user(sid, "new_project", f"Your teacher removed you from your team in {project['title']}.",
                               course_id=course["_id"], link=f"/projects/{project['_id']}")
     if target:
-        await _add_member(project, target, sid, enforce_max=not payload.allow_over_max)
+        await _add_member(project, target, sid, extra=1 if payload.allow_over_max else 0)
         await notify_user(sid, "new_project", f"You were placed in \"{target['name']}\" for {project['title']}.",
                           course_id=course["_id"], link=f"/projects/{project['_id']}")
     return await _teams_response(project, course, user)
@@ -829,12 +839,11 @@ async def teacher_move_student(project_id: str, payload: MoveStudent,
 async def teacher_randomize(project_id: str, user: Annotated[dict[str, Any], Depends(require_instructor)],
                             payload: Optional[RandomizeTeams] = None) -> TeamsResponse:
     project, course = await _owner_project(project_id, user)
-    overflow = bool(payload and payload.overflow)
-    placed = await place_unassigned(project, course, user["_id"], overflow=overflow)
-    if placed == 0:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST,
-                            "Every student is already in a team." if overflow else
-                            "No full team can be formed with the remaining students — add them to teams instead.")
+    mode = payload.mode if payload else "full"
+    placed = await place_unassigned(project, course, user["_id"], mode=mode)
+    if placed is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Every student is already in a team.")
+    # placed == 0 is fine: e.g. "full" with 2 students and teams of 4 → the teacher gets the choices.
     return await _teams_response(project, course, user)
 
 
@@ -854,60 +863,84 @@ def plan_team_sizes(n: int, mn: int, mx: int) -> tuple[list[int], int]:
     return [mx] * k, n - k * mx
 
 
-async def place_unassigned(project: dict[str, Any], course: dict[str, Any], actor_id: Any, *, overflow: bool) -> int:
+async def place_unassigned(project: dict[str, Any], course: dict[str, Any], actor_id: Any, *, mode: str) -> Optional[int]:
     """
-    Put unassigned students into teams at random. Returns how many were placed.
+    Put unassigned students into teams at random. Returns how many were placed
+    (None = nobody was waiting). Never fails half-way.
       1) Top up existing teams that are below the minimum.
-      2) Form new teams (plan_team_sizes) — never above the max.
-      3) Leftovers go to teams that still have room.
-      4) Still left over:
-           overflow=False → stay unassigned; the teacher decides (random or by hand)
-           overflow=True  → added to the smallest teams at random (may go over the max)
-    Used by the teacher's button and by the worker when the teams deadline passes.
+      2) Form new FULL-size teams (plan_team_sizes) — never above the max.
+      3) Leftovers take free seats in teams that are below the max.
+      4) Still left over (fewer than a team), depending on `mode`:
+           full        stay unassigned → the teacher chooses
+           plus_one    one each into random teams, at most +1 per team; the rest stay unassigned
+           small_team  they form ONE smaller team (a single student joins the smallest team instead)
+           auto        (teams deadline) plus_one if every leftover fits, otherwise small_team
+                       → nobody is left out and no team gets more than one extra member
     """
     mn, mx = project["team_min"], project["team_max"]
     assigned = {m["student_id"] for m in await project_memberships_collection.find({"project_id": project["_id"]}, {"student_id": 1}).to_list(None)}
     pool = [s for s in await _enrolled_students(course["_id"]) if s["_id"] not in assigned]
     if not pool:
-        return 0
+        return None
     random.shuffle(pool)
     placements: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    teams = await project_teams_collection.find({"project_id": project["_id"]}).to_list(None)
+    number = len(teams)
 
-    async def put(s: dict[str, Any], t: dict[str, Any], enforce_max: bool = True) -> None:
+    async def put(s: dict[str, Any], t: dict[str, Any], extra: int = 0) -> bool:
         try:
-            await _add_member(project, t, s["_id"], enforce_max=enforce_max)
+            await _add_member(project, t, s["_id"], extra=extra)
         except HTTPException:
-            return  # joined a team meanwhile / seat taken — skip, never fail half-way
+            return False  # joined a team meanwhile / seat taken — skip, never fail half-way
         t["member_count"] += 1
         placements.append((s, t))
+        return True
 
-    teams = await project_teams_collection.find({"project_id": project["_id"]}).to_list(None)
+    async def new_team() -> dict[str, Any]:
+        nonlocal number
+        number += 1
+        team = await _insert_team(project, f"Team {number}", actor_id, with_code=project["formation"] == "self")
+        team["member_count"] = 0
+        teams.append(team)
+        return team
+
+    def pick(cands: list[dict[str, Any]]) -> dict[str, Any]:
+        smallest = min(t["member_count"] for t in cands)
+        return random.choice([t for t in cands if t["member_count"] == smallest])
+
+    # 1) teams below the minimum first
     for t in sorted(teams, key=lambda t: t["member_count"]):
         while pool and t["member_count"] < mn:
-            await put(pool.pop(), t)
-
+            if not await put(pool.pop(), t):
+                break
+    # 2) new full-size teams
     if pool:
         sizes, _ = plan_team_sizes(len(pool), mn, mx)
-        number = len(teams)
         for size in sizes:
-            number += 1
-            team = await _insert_team(project, f"Team {number}", actor_id, with_code=project["formation"] == "self")
-            team["member_count"] = 0
-            teams.append(team)
+            team = await new_team()
             for _ in range(size):
                 await put(pool.pop(), team)
-
-    # Leftovers: first into teams with free seats, then (only if allowed) over the max.
-    for allow_over in (False, True):
-        if allow_over and not overflow:
+    # 3) free seats (below the max)
+    while pool:
+        open_teams = [t for t in teams if t["member_count"] < mx]
+        if not open_teams:
             break
-        while pool:
-            open_teams = [t for t in teams if allow_over or t["member_count"] < mx]
-            if not open_teams:
-                break
-            smallest = min(t["member_count"] for t in open_teams)
-            target = random.choice([t for t in open_teams if t["member_count"] == smallest])
-            await put(pool.pop(), target, enforce_max=not allow_over)
+        await put(pool.pop(), pick(open_teams))
+
+    # 4) what's left is smaller than a team
+    if pool and mode != "full":
+        plus_one_room = [t for t in teams if t["member_count"] <= mx]  # can still take ONE extra
+        if mode == "auto":
+            mode = "plus_one" if len(pool) <= len(plus_one_room) else "small_team"
+        if mode == "small_team" and len(pool) == 1 and plus_one_room:
+            mode = "plus_one"  # a team of one makes no sense — join a team instead
+        if mode == "plus_one":
+            for t in random.sample(plus_one_room, k=min(len(pool), len(plus_one_room))):
+                await put(pool.pop(), t, extra=1)
+        else:  # small_team
+            team = await new_team()
+            while pool:
+                await put(pool.pop(), team)
 
     for s, t in placements:
         await notify_user(s["_id"], "new_project", f"You were placed in \"{t['name']}\" for {project['title']}.",
@@ -965,7 +998,7 @@ async def auto_assign_after_deadline() -> None:
         course = await courses_collection.find_one({"_id": project["course_id"]})
         if course is None:
             continue
-        placed = await place_unassigned(project, course, course.get("instructor_id"), overflow=True)
+        placed = await place_unassigned(project, course, course.get("instructor_id"), mode="auto")
         if placed and course.get("instructor_id"):
             await notify_user(course["instructor_id"], "new_project",
                               f"Teams deadline passed for {project['title']}: {placed} student(s) without a team were placed at random.",
@@ -1422,6 +1455,8 @@ async def submit_milestone(
     project, course = await _load_project_for(project_id, user)
     if _is_owner(course, user) or user["role"] == "admin":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only students submit project work.")
+    if course.get("archived_at"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This course is archived — it's read-only now.")
     team = await _my_team(project, user)
     m = _milestone(project, milestone_id)
     existing = await project_submissions_collection.find_one(

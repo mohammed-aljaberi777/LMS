@@ -204,13 +204,17 @@ export default function TeamTab({ project }) {
   // ============================ TEACHER ============================
   if (data.can_manage) {
     const teamOptions = data.teams.map((t) => ({
-      id: t.id, name: t.name, count: t.member_count, label: `${t.name} (${t.member_count}/${data.team_max})`, full: t.is_full,
+      id: t.id, name: t.name, count: t.member_count, label: `${t.name} (${t.member_count}/${data.team_max})`,
+      full: t.member_count >= data.team_max,
+      closed: t.member_count > data.team_max, // already has its one extra member
     }));
+    // Teams that can still take ONE extra member, and how many students are waiting.
+    const plusOneRoom = data.teams.filter((t) => t.member_count <= data.team_max).length;
     // Full teams stay selectable: the teacher may add a leftover student as an extra member (after confirming).
     const moveTo = (studentId, teamId) => {
       const o = teamOptions.find((x) => x.id === teamId);
       if (o?.full) {
-        const ok = window.confirm(`"${o.name}" is full (${o.count}/${data.team_max}). Add this student anyway as member #${o.count + 1}?`);
+        const ok = window.confirm(`"${o.name}" is full (${o.count}/${data.team_max}). Add this student as one extra member (#${o.count + 1})?`);
         if (!ok) return;
         return run(() => moveStudent(project.id, studentId, teamId, true), `Added to "${o.name}" as an extra member.`);
       }
@@ -227,7 +231,9 @@ export default function TeamTab({ project }) {
       >
         <MenuItem value=""><em>Unassigned</em></MenuItem>
         {teamOptions.map((o) => (
-          <MenuItem key={o.id} value={o.id}>{o.label}{o.full && o.id !== currentTeamId ? " · full" : ""}</MenuItem>
+          <MenuItem key={o.id} value={o.id} disabled={o.closed && o.id !== currentTeamId}>
+            {o.label}{o.id !== currentTeamId ? (o.closed ? " · no more room" : o.full ? " · full (+1 allowed)" : "") : ""}
+          </MenuItem>
         ))}
       </Select>
     );
@@ -236,15 +242,12 @@ export default function TeamTab({ project }) {
       if (!window.confirm(`Place the ${data.unassigned.length} unassigned students into teams of ${data.team_min === data.team_max ? data.team_max : `${data.team_min}–${data.team_max}`} at random?`)) return;
       setBusy(true);
       try {
-        const res = await randomizeTeams(project.id);
+        const res = await randomizeTeams(project.id, "full");
         setData(res);
-        if (res.unassigned.length) setLeftover(res.unassigned.length);
+        if (res.unassigned.length) setLeftover(res.unassigned.length); // didn't divide evenly → teacher chooses
         else setSnack({ severity: "success", message: "Students placed at random — they've been notified." });
       } catch (err) {
-        const msg = apiError(err, "Action failed.");
-        // No full team possible (e.g. 2 students left, teams of 5) → offer the same choice.
-        if (err.response?.status === 400 && data.teams.length && data.unassigned.length) setLeftover(data.unassigned.length);
-        else setSnack({ severity: "error", message: msg });
+        setSnack({ severity: "error", message: apiError(err, "Action failed.") });
         await load();
       } finally {
         setBusy(false);
@@ -293,13 +296,10 @@ export default function TeamTab({ project }) {
           <Paper variant="outlined" sx={(t) => ({ p: 2.5, borderColor: "warning.main", bgcolor: alpha(t.palette.warning.main, 0.04) })}>
             <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1 }}>
               <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>Without a team ({data.unassigned.length})</Typography>
-              {data.teams.length > 0 && (
-                <Button size="small" startIcon={<CasinoRoundedIcon />} disabled={busy}
-                  onClick={() => window.confirm("Add these students to random teams? Teams can go over the maximum by one.") &&
-                    run(() => randomizeTeams(project.id, true), "Added to random teams — they've been notified.")}>
-                  Add to random teams
-                </Button>
-              )}
+              <Button size="small" startIcon={<CasinoRoundedIcon />} disabled={busy}
+                onClick={() => setLeftover(data.unassigned.length)}>
+                Place them…
+              </Button>
             </Stack>
             <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mb: 1 }}>
               Or pick a team for each student below{project.teams_lock_at ? " — anyone still here when the teams deadline passes is placed at random automatically" : ""}.
@@ -353,23 +353,36 @@ export default function TeamTab({ project }) {
         <Dialog open={leftover > 0} onClose={() => setLeftover(0)} maxWidth="xs" fullWidth>
           <DialogTitle>{leftover} student{leftover > 1 ? "s" : ""} left without a team</DialogTitle>
           <DialogContent dividers>
-            <Typography variant="body2" sx={{ mb: 1.5 }}>
-              The full teams are ready, but {leftover} student{leftover > 1 ? "s don't" : " doesn't"} fit into
-              a team of {data.team_min === data.team_max ? data.team_max : `${data.team_min}–${data.team_max}`}.
+            <Typography variant="body2" sx={{ mb: 2 }}>
+              {leftover} student{leftover > 1 ? "s don't" : " doesn't"} make a full team of{" "}
+              {data.team_min === data.team_max ? data.team_max : `${data.team_min}–${data.team_max}`}. What should happen?
             </Typography>
-            <Typography variant="body2" sx={{ color: "text.secondary" }}>
-              Add {leftover > 1 ? "them" : "the student"} to random teams (one extra member per team), or close this and choose a team
-              for each student yourself from “Without a team”.
-              {project.teams_lock_at && " If you do nothing, they'll be placed at random when the teams deadline passes."}
-            </Typography>
+            <Stack spacing={1.25}>
+              {plusOneRoom > 0 && (
+                <Button variant="contained" startIcon={<CasinoRoundedIcon />} disabled={busy} sx={{ justifyContent: "flex-start", textAlign: "left" }}
+                  onClick={async () => { if (await run(() => randomizeTeams(project.id, "plus_one"), "Added to random teams — they've been notified.")) setLeftover(0); }}>
+                  {leftover <= plusOneRoom
+                    ? `Add ${leftover > 1 ? "them" : "the student"} to random teams (one extra member per team)`
+                    : `Add ${plusOneRoom} to random teams (one extra each) — ${leftover - plusOneRoom} stay without a team`}
+                </Button>
+              )}
+              {(leftover > 1 || plusOneRoom === 0) && (
+                <Button variant={plusOneRoom > 0 && leftover <= plusOneRoom ? "outlined" : "contained"} startIcon={<AddRoundedIcon />}
+                  disabled={busy} sx={{ justifyContent: "flex-start", textAlign: "left" }}
+                  onClick={async () => { if (await run(() => randomizeTeams(project.id, "small_team"), "Smaller team created — they've been notified.")) setLeftover(0); }}>
+                  {`Make a smaller team of ${leftover}`}{leftover < data.team_min ? ` (below the minimum of ${data.team_min})` : ""}
+                </Button>
+              )}
+              <Button variant="text" onClick={() => setLeftover(0)} sx={{ justifyContent: "flex-start" }}>
+                I'll choose a team for each student myself
+              </Button>
+            </Stack>
+            {project.teams_lock_at && (
+              <Typography variant="caption" sx={{ color: "text.secondary", display: "block", mt: 2 }}>
+                If you do nothing, they're placed automatically when the teams deadline passes (never more than one extra member per team).
+              </Typography>
+            )}
           </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setLeftover(0)}>I'll choose myself</Button>
-            <Button variant="contained" startIcon={<CasinoRoundedIcon />} disabled={busy}
-              onClick={async () => { if (await run(() => randomizeTeams(project.id, true), "Added to random teams — they've been notified.")) setLeftover(0); }}>
-              Add to random teams
-            </Button>
-          </DialogActions>
         </Dialog>
 
         {/* new team (teacher) */}

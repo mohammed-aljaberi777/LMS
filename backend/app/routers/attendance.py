@@ -41,16 +41,18 @@ from app.core.dependencies import require_instructor
 from app.database import (
     attendance_events_collection,
     attendance_overrides_collection,
+    courses_collection,
     enrollments_collection,
     live_sessions_collection,
     users_collection,
 )
 from app.models.attendance import AttendanceOverride, AttendanceReport, AttendanceRow
+from app.services.attendance import (
+    LATE_AFTER_MINUTES, PRESENT_PERCENT, cell, check_warnings, load_course, online_status, utc, window,
+)
 
 router = APIRouter(tags=["attendance"])
 
-PRESENT_PERCENT = 50
-LATE_AFTER_MINUTES = 10
 SIGNATURE_TOLERANCE_SECONDS = 5 * 60
 TRACKED_EVENTS = {"PARTICIPANT_JOINED", "PARTICIPANT_LEFT"}
 
@@ -129,45 +131,7 @@ async def jaas_webhook(request: Request) -> dict[str, str]:
 # Report
 # ============================================================
 
-def _utc(dt: Optional[datetime]) -> Optional[datetime]:
-    return dt.replace(tzinfo=timezone.utc) if dt is not None and dt.tzinfo is None else dt
-
-
-def compute_attendance(events: list[dict[str, Any]], start: datetime, end: datetime, now: datetime) -> dict[str, Any]:
-    """One person's join/leave events (any order) -> minutes inside the class, first join, status."""
-    events = sorted(events, key=lambda e: _utc(e["at"]))
-    intervals, opened, joins = [], None, 0
-    for e in events:
-        at = _utc(e["at"])
-        if e["type"] == "join":
-            joins += 1
-            if opened is None:          # a 2nd tab joining doesn't double count
-                opened = at
-        elif opened is not None:
-            intervals.append((opened, at))
-            opened = None
-    if opened is not None:              # still inside (or the "left" event never came)
-        intervals.append((opened, min(now, end)))
-    seconds = 0.0
-    for a, b in intervals:              # only the part inside the class time counts
-        a, b = max(a, start), min(b, end)
-        if b > a:
-            seconds += (b - a).total_seconds()
-    duration = (end - start).total_seconds()
-    minutes = int(round(seconds / 60))
-    percent = int(round(100 * seconds / duration)) if duration else 0
-    first = min((_utc(e["at"]) for e in events if e["type"] == "join"), default=None)
-    leaves = [_utc(e["at"]) for e in events if e["type"] == "leave"]
-    if first is None:
-        st = "absent"
-    elif percent < PRESENT_PERCENT:
-        st = "partial"
-    elif first > start + timedelta(minutes=LATE_AFTER_MINUTES):
-        st = "late"
-    else:
-        st = "present"
-    return {"minutes": minutes, "percent": min(percent, 100), "first_join": first,
-            "last_leave": max(leaves) if leaves and opened is None else None, "joins": joins, "status": st}
+compute_attendance = online_status  # kept name: the maths lives in services/attendance.py
 
 
 async def _owned_session(session_id: str, user: dict[str, Any]) -> dict[str, Any]:
@@ -184,39 +148,34 @@ async def _owned_session(session_id: str, user: dict[str, Any]) -> dict[str, Any
 
 
 @router.get("/live-sessions/{session_id}/attendance", response_model=AttendanceReport,
-            summary="Teacher: attendance of an online class")
+            summary="Teacher: attendance of one class (online or in person)")
 async def attendance_report(session_id: str, user: Annotated[dict[str, Any], Depends(require_instructor)]) -> AttendanceReport:
     s = await _owned_session(session_id, user)
-    start = _utc(s["start_time"])
-    end = start + timedelta(minutes=s["duration_minutes"])
+    start, _end = window(s)
     now = datetime.now(timezone.utc)
-
-    student_ids = [e["student_id"] for e in await enrollments_collection.find({"course_id": s["course_id"]}, {"student_id": 1}).to_list(None)]
-    students = await users_collection.find({"_id": {"$in": student_ids}}, {"name": 1, "email": 1}).to_list(None)
-    events = await attendance_events_collection.find({"session_id": s["_id"]}).to_list(None)
-    overrides = {o["student_id"]: o for o in await attendance_overrides_collection.find({"session_id": s["_id"]}).to_list(None)}
-    by_user: dict[ObjectId, list[dict[str, Any]]] = {}
-    for e in events:
-        by_user.setdefault(e["user_id"], []).append(e)
-
+    data = await load_course(s["course_id"])
+    students = await users_collection.find({"_id": {"$in": data["student_ids"]}}, {"name": 1, "email": 1}).to_list(None)
     rows: list[AttendanceRow] = []
     for st in sorted(students, key=lambda u: (u.get("name") or "").lower()):
-        a = compute_attendance(by_user.get(st["_id"], []), start, end, now)
-        o = overrides.get(st["_id"])
+        c = cell(data, s, st["_id"], now)
         rows.append(AttendanceRow(
             student_id=str(st["_id"]), name=st.get("name") or "", email=st.get("email") or "",
-            status=o["status"] if o else a["status"], auto_status=a["status"],
-            minutes=a["minutes"], percent=a["percent"], first_join=a["first_join"], last_leave=a["last_leave"],
-            joins=a["joins"], overridden=bool(o), note=(o or {}).get("note"),
+            status=c["status"], auto_status=c["auto"] or c["status"],
+            minutes=c.get("minutes", 0), percent=c.get("percent", 0), first_join=c.get("first_join"),
+            joins=c.get("joins", 1 if c.get("first_join") else 0), overridden=c["overridden"], note=c.get("note"),
         ))
-    teacher_joins = [_utc(e["at"]) for e in by_user.get(s["instructor_id"], []) if e["type"] == "join"]
-    counts = {k: sum(1 for r in rows if r.status == k) for k in ("present", "late", "partial", "absent")}
+    teacher_joins = [utc(e["at"]) for e in data["events"].get((s["_id"], s["instructor_id"]), []) if e["type"] == "join"]
+    counts = {k: sum(1 for r in rows if r.status == k) for k in ("present", "late", "partial", "absent", "excused")}
+    in_person = s.get("mode", "online") == "in_person"
     return AttendanceReport(
         session_id=str(s["_id"]), title=s["title"], start_time=start, duration_minutes=s["duration_minutes"],
-        tracking=s.get("meeting_provider") == "jaas" and bool(settings.JAAS_WEBHOOK_SECRET),
+        mode=s.get("mode", "online"),
+        tracking=in_person or (s.get("meeting_provider") == "jaas" and bool(settings.JAAS_WEBHOOK_SECRET)),
         teacher_joined_at=min(teacher_joins) if teacher_joins else None,
-        rules=(f"Present: at least {PRESENT_PERCENT}% of the class, joined by {LATE_AFTER_MINUTES} min after the start · "
-               f"Late: at least {PRESENT_PERCENT}% but joined later · Partial: less than {PRESENT_PERCENT}% · Absent: never joined."),
+        rules=("Present: checked in with the classroom QR / code · Absent: no check-in · "
+               "Late: only if you mark it by hand · Excused: medical report accepted (doesn't count)." if in_person else
+               f"Present: at least {PRESENT_PERCENT}% of the class, joined by {LATE_AFTER_MINUTES} min after the start · "
+               f"Late: at least {PRESENT_PERCENT}% but joined later · Partial: less than {PRESENT_PERCENT}% (counts as absent) · Absent: never joined."),
         counts=counts, rows=rows,
     )
 
@@ -232,13 +191,20 @@ async def override_attendance(session_id: str, student_id: str, payload: Attenda
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid student id.")
     if not await enrollments_collection.find_one({"course_id": s["course_id"], "student_id": stid}):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "That student is not enrolled in this course.")
-    if payload.status is None:
-        await attendance_overrides_collection.delete_one({"session_id": s["_id"], "student_id": stid})
+    await set_override(s, stid, payload.status, payload.note, user)
+    course = await courses_collection.find_one({"_id": s["course_id"]})
+    if course:
+        await check_warnings(course, [stid])
+    return await attendance_report(session_id, user)
+
+
+async def set_override(s: dict[str, Any], student_id: ObjectId, status_: Optional[str], note: Optional[str], user: dict[str, Any]) -> None:
+    if status_ is None:
+        await attendance_overrides_collection.delete_one({"session_id": s["_id"], "student_id": student_id})
     else:
         await attendance_overrides_collection.update_one(
-            {"session_id": s["_id"], "student_id": stid},
-            {"$set": {"status": payload.status, "note": (payload.note or "").strip() or None,
+            {"session_id": s["_id"], "student_id": student_id},
+            {"$set": {"status": status_, "note": (note or "").strip() or None,
                       "by": user["_id"], "at": datetime.now(timezone.utc)}},
             upsert=True,
         )
-    return await attendance_report(session_id, user)

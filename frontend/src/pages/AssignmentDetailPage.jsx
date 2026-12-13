@@ -195,7 +195,7 @@ export default function AssignmentDetailPage() {
   async function handleDeleteAssignment() {
     if (
       !window.confirm(
-        `Delete "${assignment.title}"? This also deletes the attached file and all student submissions are orphaned.`,
+        `Move "${assignment.title}" to Deleted items? Students won't see it any more, but nothing is lost — you can restore it (with every submission) from Deleted items.`,
       )
     )
       return;

@@ -57,6 +57,19 @@ async function openSession(s) {
   }
 }
 
+// A weekly timetable creates ~28 classes: show what matters first —
+// live now, then the next upcoming ones, then the most recent ended ones.
+const VISIBLE = 5;
+const RANK = { live: 0, upcoming: 1, ended: 2 };
+function ordered(sessions) {
+  return [...sessions].sort((a, b) => {
+    const sa = sessionStatus(a), sb = sessionStatus(b);
+    if (sa !== sb) return RANK[sa] - RANK[sb];
+    const d = new Date(a.start_time) - new Date(b.start_time);
+    return sa === "ended" ? -d : d;
+  });
+}
+
 function StatusBadge({ status }) {
   if (status === "live") {
     return (
@@ -121,12 +134,14 @@ export default function LiveSessionList({
   isOwner = false,
   onDelete,
   onRegenerate,
+  onReopen,
   onCopied,
   onEdit,
   emptyMessage = "No live sessions scheduled yet.",
 }) {
   const navigate = useNavigate();
   const [attendanceFor, setAttendanceFor] = useState(null);
+  const [showAll, setShowAll] = useState(false);
   // JaaS rooms open INSIDE the LMS (/live/:id) with a personal ticket; other providers open in a new tab.
   const join = (s) => (s.meeting_provider === "jaas" ? navigate(`/live/${s.id}`) : openSession(s));
 
@@ -143,7 +158,7 @@ export default function LiveSessionList({
 
   return (
     <Stack spacing={1.5}>
-      {sessions.map((s) => {
+      {ordered(sessions).slice(0, showAll ? undefined : VISIBLE).map((s) => {
         const status = sessionStatus(s);
         const inPerson = s.mode === "in_person";
         // The teacher can open the room any time before the end (join early = be the host);
@@ -246,6 +261,10 @@ export default function LiveSessionList({
                     </IconButton>
                   </Tooltip>
                 )}
+                {isOwner && onReopen && s.ended_at &&
+                  new Date(s.start_time).getTime() + s.duration_minutes * 60_000 > Date.now() && (
+                  <Button size="small" variant="outlined" onClick={() => onReopen(s)}>Reopen</Button>
+                )}
                 {isOwner && onRegenerate && !inPerson && s.link_mode === "auto" && status !== "ended" && (
                   <Tooltip title="New link (the old one stops being shared)">
                     <IconButton size="small" onClick={() => onRegenerate(s)}>
@@ -276,6 +295,11 @@ export default function LiveSessionList({
           </Box>
         );
       })}
+      {sessions.length > VISIBLE && (
+        <Button size="small" onClick={() => setShowAll((v) => !v)} sx={{ alignSelf: "flex-start" }}>
+          {showAll ? "Show fewer" : `Show all ${sessions.length} classes`}
+        </Button>
+      )}
       <AttendanceDialog session={attendanceFor} onClose={() => setAttendanceFor(null)} />
     </Stack>
   );

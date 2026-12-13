@@ -24,7 +24,7 @@ class NotificationResponse(BaseModel):
         "new_material", "new_assignment", "new_lecture", "announcement",
         "grade_posted", "new_quiz", "forum_thread", "forum_reply",
         "grade_published", "final_grades", "grade_corrected", "new_project",
-        "session_reminder", "session_changed",
+        "session_reminder", "session_changed", "attendance",
     ]
     message: str
     course_id: Optional[str] = None

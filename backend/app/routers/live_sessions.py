@@ -17,7 +17,7 @@ start until the end. Before that the API sends no link at all, so the teacher
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import Annotated, Any
+from typing import Annotated, Any, Optional
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -39,6 +39,7 @@ from app.models.live_session import (
 from app.config import settings
 from app.services.meetings import generate_meeting, jaas_enabled, jaas_room, make_jaas_token
 from app.services.reminders import already_passed, broadcast
+from app.services.term import campus_tz, get_policy
 from app.services.notifications import notify_course_students
 
 
@@ -62,10 +63,18 @@ def _parse_object_id(raw: str, field_name: str = "id") -> ObjectId:
 JOIN_EARLY_MINUTES = 10
 
 
+def _ended_at(s: dict[str, Any]) -> Optional[datetime]:
+    e = s.get("ended_at")
+    return e.replace(tzinfo=timezone.utc) if e is not None and e.tzinfo is None else e
+
+
 def _can_see_link(s: dict[str, Any], user: dict[str, Any], start: datetime) -> bool:
-    """The teacher and the admin always; students only inside the join window."""
+    """The teacher and the admin always; students only inside the join window
+    — and never after the teacher ended the class."""
     if user["role"] == "admin" or s["instructor_id"] == user["_id"]:
         return True
+    if _ended_at(s):
+        return False
     now = datetime.now(timezone.utc)
     end = start + timedelta(minutes=s["duration_minutes"])
     return start - timedelta(minutes=JOIN_EARLY_MINUTES) <= now < end
@@ -98,6 +107,7 @@ def _session_to_response(s: dict[str, Any], user: dict[str, Any]) -> LiveSession
         meeting_provider=s.get("meeting_provider"),
         location=s.get("location"),
         reminders=s.get("reminders", []),
+        ended_at=_ended_at(s),
         created_at=created_at,
     )
 
@@ -280,6 +290,7 @@ async def update_live_session(
     if payload.reminders is not None:
         update["reminders"] = payload.reminders
     # ---- where the class happens ----
+    old_mode, old_location = s.get("mode", "online"), s.get("location")
     mode = payload.mode or s.get("mode", "online")
     link_mode = payload.link_mode or s.get("link_mode", "custom")
     if mode == "in_person":
@@ -306,6 +317,15 @@ async def update_live_session(
     old_start = s["start_time"].replace(tzinfo=timezone.utc) if s["start_time"].tzinfo is None else s["start_time"]
     new_start = update.get("start_time", old_start)
     moved = "start_time" in update and new_start != old_start
+    went_online = update.get("mode") == "online" and old_mode != "online"
+    went_in_person = update.get("mode") == "in_person" and old_mode != "in_person"
+    room_changed = update.get("mode") == "in_person" and old_mode == "in_person" and update.get("location") != old_location
+    # A class that suddenly becomes online gets the FULL reminders (1 day, 3 h, 10 min) unless the
+    # teacher picked others; reminders whose time has already passed are skipped below.
+    if went_online and payload.reminders is None:
+        update["reminders"] = [1440, 180, 10]
+    if s.get("from_schedule"):
+        update["customized"] = True  # saving the weekly timetable again must NOT undo this change
     if moved or "reminders" in update:
         # recompute which reminders are still ahead
         update["reminders_sent"] = already_passed(new_start, update.get("reminders", s.get("reminders", [])))
@@ -315,11 +335,22 @@ async def update_live_session(
             {"_id": s_oid}, {"$set": update}
         )
         s.update(update)
-    if moved:
+    if moved or went_online or went_in_person or room_changed:
         course = await courses_collection.find_one({"_id": s["course_id"]}, {"title": 1})
         if course:
-            await broadcast(s, course, "session_changed", f"Class rescheduled: {s['title']}",
-                            [f"New time: {new_start.strftime('%A %d %B, %H:%M UTC')} ({s['duration_minutes']} minutes)"])
+            p = await get_policy()
+            local = new_start.astimezone(campus_tz(p))
+            when = f"{local:%A %d %B, %H:%M} ({s['duration_minutes']} minutes)"
+            lines = [f"When: {when}" + (" — new time" if moved else "")]
+            if went_online:
+                title = f"Class moved ONLINE: {s['title']}"
+                lines.append("Don't go to the classroom. Join from the course page — the Join button opens 10 minutes before the start.")
+            elif went_in_person or room_changed:
+                title = f"Class {'moved to the classroom' if went_in_person else 'room changed'}: {s['title']}"
+                lines.append(f"Where: {s['location']}")
+            else:
+                title = f"Class rescheduled: {s['title']}"
+            await broadcast(s, course, "session_changed", title, lines)
     return _session_to_response(s, instructor)
 
 
@@ -407,6 +438,10 @@ async def join_live_session(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This class has no online meeting.")
     start = s["start_time"].replace(tzinfo=timezone.utc) if s["start_time"].tzinfo is None else s["start_time"]
     end = start + timedelta(minutes=s["duration_minutes"])
+    if _ended_at(s):
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "You ended this class — reopen it first." if s["instructor_id"] == current_user["_id"]
+                            else "The teacher has ended this class.")
     if not _can_see_link(s, current_user, start):
         now = datetime.now(timezone.utc)
         msg = ("This class has ended." if now >= end else
@@ -427,3 +462,48 @@ async def join_live_session(
     token = make_jaas_token(user=current_user, room=room, moderator=is_teacher, expires_at=expires)
     return JoinInfo(kind="jaas", domain=settings.JAAS_DOMAIN, app_id=settings.JAAS_APP_ID,
                     room=f"{settings.JAAS_APP_ID}/{room}", jwt=token, is_moderator=is_teacher, **base)
+
+
+async def _own_online_session(session_id: str, user: dict[str, Any]) -> dict[str, Any]:
+    s = await live_sessions_collection.find_one({"_id": _parse_object_id(session_id, "session id")})
+    if s is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Live session not found.")
+    if user["role"] != "admin" and s["instructor_id"] != user["_id"]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the teacher of this class can do that.")
+    if s.get("mode", "online") != "online":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This is an in-person class.")
+    return s
+
+
+@router.post("/live-sessions/{session_id}/end", response_model=LiveSessionResponse,
+             summary="Teacher: end the class for everyone (students can't join any more)")
+async def end_live_session(session_id: str, instructor: Annotated[dict[str, Any], Depends(require_instructor)]) -> LiveSessionResponse:
+    """
+    Locks the class on the SERVER: from now on /join refuses everyone, so no new
+    ticket is issued (the meeting itself is closed by the teacher's browser with
+    Jitsi's 'endConference'). Attendance uses this real end time.
+    """
+    s = await _own_online_session(session_id, instructor)
+    now = datetime.now(timezone.utc)
+    start = s["start_time"].replace(tzinfo=timezone.utc) if s["start_time"].tzinfo is None else s["start_time"]
+    if now < start:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The class hasn't started yet — reschedule or delete it instead.")
+    if now >= start + timedelta(minutes=s["duration_minutes"]):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This class has already finished.")
+    # set only once (two clicks / two tabs → the first time wins)
+    await live_sessions_collection.update_one({"_id": s["_id"], "ended_at": None},
+                                              {"$set": {"ended_at": now, "ended_by": instructor["_id"]}})
+    s = await live_sessions_collection.find_one({"_id": s["_id"]})
+    return _session_to_response(s, instructor)
+
+
+@router.post("/live-sessions/{session_id}/reopen", response_model=LiveSessionResponse,
+             summary="Teacher: reopen a class ended by mistake (before its planned end)")
+async def reopen_live_session(session_id: str, instructor: Annotated[dict[str, Any], Depends(require_instructor)]) -> LiveSessionResponse:
+    s = await _own_online_session(session_id, instructor)
+    start = s["start_time"].replace(tzinfo=timezone.utc) if s["start_time"].tzinfo is None else s["start_time"]
+    if datetime.now(timezone.utc) >= start + timedelta(minutes=s["duration_minutes"]):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The planned time is over — schedule a new class instead.")
+    await live_sessions_collection.update_one({"_id": s["_id"]}, {"$set": {"ended_at": None, "ended_by": None}})
+    s["ended_at"] = None
+    return _session_to_response(s, instructor)

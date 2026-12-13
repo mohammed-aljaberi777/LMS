@@ -182,7 +182,7 @@ export default function ProjectPage() {
   }
 
   async function handleDelete() {
-    if (!window.confirm(`Delete "${project.title}"? Teams, topics and submissions will be deleted too.`)) return;
+    if (!window.confirm(`Move "${project.title}" to Deleted items? Teams, topics and submissions are kept — you can restore everything from Deleted items.`)) return;
     try {
       await deleteProject(project.id);
       navigate(`/courses/${project.course_id}`);

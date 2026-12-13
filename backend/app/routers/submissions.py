@@ -148,6 +148,8 @@ async def submit_assignment(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Instructors cannot submit to their own assignment.",
         )
+    if course.get("archived_at"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This course is archived — it's read-only now.")
     if not await _is_enrolled(course_oid, current_user["_id"]):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

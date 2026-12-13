@@ -46,7 +46,7 @@ export default function TeachingPage() {
       setCourses((prev) => prev.filter((c) => c.id !== course.id));
       setSnack({
         severity: "success",
-        message: `Course "${course.title}" deleted.`,
+        message: `"${course.title}" moved to Deleted items — you can restore it from there.`,
       });
     } catch (err) {
       setSnack({

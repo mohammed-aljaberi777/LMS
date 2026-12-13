@@ -12,6 +12,7 @@
  * These are purely visual: no data fetching, no business logic.
  */
 
+import { buildAssetUrl } from "../api/client";
 import { Box, ButtonBase, Paper, Skeleton, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
@@ -299,7 +300,9 @@ function hash(str = "") {
   return h;
 }
 
-export function CourseCover({ title = "", src, height = 148, sx, className }) {
+export function CourseCover({ title = "", src: rawSrc, height = 148, sx, className }) {
+  // Accepts "/static/thumbnails/x.png" or a full URL — every page gets the same result.
+  const src = buildAssetUrl(rawSrc);
   if (src) {
     return (
       <Box

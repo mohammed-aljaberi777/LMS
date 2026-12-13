@@ -115,6 +115,7 @@ class LiveSessionResponse(BaseModel):
     meeting_provider: Optional[MeetingProvider] = None
     location: Optional[str] = None
     reminders: list[int] = []
+    ended_at: Optional[datetime] = None  # the teacher ended the class early ("End class for everyone")
     created_at: datetime
 
 

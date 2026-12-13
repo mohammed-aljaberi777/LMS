@@ -235,6 +235,7 @@ class ResultOut(BaseModel):
     complete: bool = False
     missing_count: int = 0
     all_excused: bool = False
+    ng: bool = False                         # exceeded the absence limit → letter "NG", not passed
 
 
 class StudentRow(BaseModel):

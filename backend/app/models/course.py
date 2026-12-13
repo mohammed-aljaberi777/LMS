@@ -39,4 +39,5 @@ class CourseResponse(BaseModel):
     instructor_id: str
     category: Optional[str] = None
     thumbnail_url: Optional[str] = None  # absolute or relative URL, e.g. /static/thumbnails/xxx.jpg
+    archived_at: Optional[datetime] = None  # archived = read-only, hidden from the catalogue
     created_at: datetime

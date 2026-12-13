@@ -88,6 +88,8 @@ from app.models.grading import (
 )
 from app.services.audit import cell_label, log_grade_event
 from app.services.notifications import notify_course_students, notify_user
+from app.routers.courses import thumbnail_url  # the stored file name → URL (was reading a field that doesn't exist)
+from app.services.attendance import ng_students
 from app.services.grading import compute_final, get_grading_settings, letter_for, linked_cell, project_cell
 
 router = APIRouter(tags=["gradebooks"])
@@ -222,7 +224,7 @@ async def list_my_gradebooks(
             GradebookSummary(
                 course_id=str(c["_id"]),
                 course_title=c["title"],
-                thumbnail_url=c.get("thumbnail_url"),
+                thumbnail_url=thumbnail_url(c),
                 status=b.get("status", "draft") if b else "not_configured",
                 component_count=len(b.get("components", [])) if b else 0,
                 student_count=counts.get(c["_id"], 0),
@@ -535,6 +537,8 @@ async def _build_gradebook(
 
     now = datetime.now(timezone.utc)
     published = gradebook.get("status") == "published"
+    # Too many absences → NG, whatever the marks (admin's absence rule, services/attendance.py).
+    ng = set() if published else await ng_students(course["_id"])
     rows: list[StudentRow] = []
     complete = 0
     for s in students:
@@ -573,10 +577,11 @@ async def _build_gradebook(
                     final_percent=res["final_percent"],
                     current_percent=res["current_percent"],
                     earned_points=res["earned_points"],
-                    letter=letter_for(res["final_percent"], settings["scale"]),
+                    letter="NG" if s["_id"] in ng else letter_for(res["final_percent"], settings["scale"]),
                     complete=res["complete"],
                     missing_count=len(res["missing"]),
                     all_excused=res["all_excused"],
+                    ng=s["_id"] in ng,
                 ),
                 incomplete=bool(rec.get("incomplete")),
                 incomplete_reason=rec.get("incomplete_reason"),
@@ -936,6 +941,12 @@ def _review(book: GradebookResponse, pass_mark: float) -> dict[str, Any]:
             incomplete += 1
             rows.append(ReviewRow(student_id=s.student_id, name=s.name, email=s.email, letter="I", incomplete=True))
             continue
+        if s.result.ng:   # NG from absences: the result is fixed, missing marks don't block publishing
+            failed += 1
+            dist["NG"] = dist.get("NG", 0) + 1
+            rows.append(ReviewRow(student_id=s.student_id, name=s.name, email=s.email,
+                                  final_percent=s.result.final_percent, letter="NG", passed=False))
+            continue
         missing, ungraded, pending = [], [], []
         for cid, cell in s.cells.items():
             if cell.excused or cell.value is not None:
@@ -1058,6 +1069,9 @@ async def publish_final_grades(
         if s.incomplete:
             result = ResultOut(letter="I").model_dump()
             passed = None
+        elif s.result.ng:
+            result = s.result.model_dump()
+            passed = False
         else:
             result = s.result.model_dump()
             passed = s.result.final_percent >= settings["pass_mark"]
@@ -1069,7 +1083,7 @@ async def publish_final_grades(
                         "cells": {cid: cell.model_dump(exclude={"history"}) for cid, cell in s.cells.items()},
                         "result": result,
                         "passed": passed,
-                        "points": None if s.incomplete else points.get(s.result.letter),
+                        "points": None if s.incomplete else (0.0 if s.result.ng else points.get(s.result.letter)),
                         "incomplete": s.incomplete,
                         "published_at": now,
                     },
@@ -1183,7 +1197,7 @@ async def list_my_grades(
         out.append(MyGradeSummary(
             course_id=str(cid),
             course_title=course["title"],
-            thumbnail_url=course.get("thumbnail_url"),
+            thumbnail_url=thumbnail_url(course),
             status=(book.get("status", "draft") if book and comps else "not_configured"),
             visible_count=sum(1 for c in comps if c.get("is_published")),
             total_count=len(comps),

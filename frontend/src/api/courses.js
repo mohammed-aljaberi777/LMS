@@ -43,6 +43,26 @@ export async function updateCourse(courseId, payload) {
   return data;
 }
 
+// Change / remove the course picture (multipart).
+export async function changeCourseThumbnail(courseId, file) {
+  const formData = new FormData();
+  formData.append("thumbnail", file);
+  const { data } = await api.put(`/courses/${courseId}/thumbnail`, formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return data;
+}
+export async function removeCourseThumbnail(courseId) {
+  const { data } = await api.delete(`/courses/${courseId}/thumbnail`);
+  return data;
+}
+// Archive = read-only + hidden from the catalogue (end of semester). Undo with unarchive.
+export async function archiveCourse(courseId, archived = true) {
+  const { data } = await api.post(`/courses/${courseId}/${archived ? "archive" : "unarchive"}`);
+  return data;
+}
+
+// Moves the course to the Trash (restorable).
 export async function deleteCourse(courseId) {
   await api.delete(`/courses/${courseId}`);
 }

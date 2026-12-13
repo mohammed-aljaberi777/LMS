@@ -60,12 +60,17 @@ async def _course_ids_for_user(current_user: dict[str, Any]) -> list[ObjectId]:
                 {"instructor_id": user_id}, {"_id": 1}
             )
         ]
-    return [
+    return await _existing([
         e["course_id"]
         async for e in enrollments_collection.find(
             {"student_id": user_id}, {"course_id": 1}
         )
-    ]
+    ])
+
+
+async def _existing(course_ids: list[ObjectId]) -> list[ObjectId]:
+    """Drop courses that are in the trash (their enrolments are kept for a restore)."""
+    return [c["_id"] async for c in courses_collection.find({"_id": {"$in": course_ids}}, {"_id": 1})]
 
 
 @router.get(
@@ -98,12 +103,12 @@ async def my_assignments(
             )
         ]
     else:  # student
-        course_ids = [
+        course_ids = await _existing([
             e["course_id"]
             async for e in enrollments_collection.find(
                 {"student_id": user_id}, {"course_id": 1}
             )
-        ]
+        ])
 
     if not course_ids:
         return []

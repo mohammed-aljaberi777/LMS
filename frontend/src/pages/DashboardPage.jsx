@@ -37,6 +37,7 @@ import WorkspacePremiumRoundedIcon from "@mui/icons-material/WorkspacePremiumRou
 import PublishedWithChangesRoundedIcon from "@mui/icons-material/PublishedWithChangesRounded";
 import AccountTreeRoundedIcon from "@mui/icons-material/AccountTreeRounded";
 import AlarmRoundedIcon from "@mui/icons-material/AlarmRounded";
+import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
 import EventBusyRoundedIcon from "@mui/icons-material/EventBusyRounded";
 
 import { useAuth } from "../auth/AuthContext";
@@ -68,6 +69,7 @@ const NOTIF_ICON = {
   new_project: AccountTreeRoundedIcon,
   session_reminder: AlarmRoundedIcon,
   session_changed: EventBusyRoundedIcon,
+  attendance: FactCheckRoundedIcon,
 };
 
 function greeting() {

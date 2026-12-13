@@ -16,6 +16,7 @@ from pymongo.errors import DuplicateKeyError
 from app.core.dependencies import get_current_user
 from app.database import courses_collection, enrollments_collection
 from app.models.course import CourseResponse
+from app.routers.courses import _course_doc_to_response  # same shape as the catalogue (picture, archived)
 from app.models.enrollment import EnrollmentResponse
 
 
@@ -57,6 +58,9 @@ async def enroll_in_course(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Course not found.",
         )
+
+    if course.get("archived_at"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This course is archived — new students can't join.")
 
     # 2. Instructors cannot enroll in their own course.
     if course["instructor_id"] == current_user["_id"]:
@@ -113,14 +117,4 @@ async def my_enrolled_courses(
         {"_id": {"$in": course_ids}}
     ).to_list(length=None)
 
-    return [
-        CourseResponse(
-            id=str(c["_id"]),
-            title=c["title"],
-            description=c["description"],
-            instructor_id=str(c["instructor_id"]),
-            category=c.get("category"),
-            created_at=c["created_at"],
-        )
-        for c in course_docs
-    ]
+    return [_course_doc_to_response(c) for c in course_docs]

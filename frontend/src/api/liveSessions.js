@@ -52,6 +52,16 @@ export async function setAttendance(sessionId, studentId, status, note = null) {
   return data;
 }
 
+// Teacher: end the class for everyone (server refuses new joins) / undo it.
+export async function endLiveSession(sessionId) {
+  const { data } = await api.post(`/live-sessions/${sessionId}/end`);
+  return data;
+}
+export async function reopenLiveSession(sessionId) {
+  const { data } = await api.post(`/live-sessions/${sessionId}/reopen`);
+  return data;
+}
+
 export async function regenerateSessionLink(sessionId) {
   const { data } = await api.post(`/live-sessions/${sessionId}/new-link`);
   return data;
@@ -64,6 +74,7 @@ export async function deleteLiveSession(sessionId) {
 // ---------- client-side helpers ----------
 
 export function sessionStatus(session, now = new Date()) {
+  if (session.ended_at) return "ended"; // the teacher ended it early
   const start = new Date(session.start_time);
   const end = new Date(start.getTime() + session.duration_minutes * 60_000);
   if (now < start) return "upcoming";
@@ -73,6 +84,7 @@ export function sessionStatus(session, now = new Date()) {
 
 /** Students can click Join from 10 minutes before start until end. */
 export function canJoinNow(session, now = new Date()) {
+  if (session.ended_at) return false;
   const start = new Date(session.start_time);
   const end = new Date(start.getTime() + session.duration_minutes * 60_000);
   const earlyWindow = new Date(start.getTime() - 10 * 60_000);

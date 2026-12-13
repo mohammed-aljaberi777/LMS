@@ -487,6 +487,8 @@ async def start_attempt(
 
     if _is_owner(course, user):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Instructors cannot take their own quiz.")
+    if course.get("archived_at"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This course is archived — it's read-only now.")
     if not quiz.get("is_published"):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Quiz not found.")
     if not await _is_enrolled(course["_id"], user["_id"]):

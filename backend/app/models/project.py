@@ -111,9 +111,21 @@ class MoveStudent(BaseModel):
 
 
 class RandomizeTeams(BaseModel):
-    # False: only full-size teams, leftovers stay unassigned for the teacher to decide.
-    # True:  leftovers are added to random teams, even if that goes 1 over the maximum.
-    overflow: bool = False
+    """
+    What to do with students who don't make a full team:
+      full        only full-size teams; leftovers stay unassigned (the teacher decides)
+      plus_one    leftovers join random teams, at most ONE extra member per team
+      small_team  leftovers form one smaller team (a single leftover joins a team instead)
+    Old clients may still send {"overflow": true} → plus_one.
+    """
+    mode: Literal["full", "plus_one", "small_team"] = "full"
+    overflow: Optional[bool] = None
+
+    @model_validator(mode="after")
+    def _legacy(self):
+        if self.overflow and self.mode == "full":
+            self.mode = "plus_one"
+        return self
 
 
 class LockTeams(BaseModel):

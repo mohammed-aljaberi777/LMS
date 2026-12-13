@@ -33,10 +33,12 @@ from app.database import (
     assignments_collection,
     courses_collection,
     enrollments_collection,
+    submissions_collection,
 )
 from app.models.assignment import AssignmentResponse, AssignmentUpdate
 from app.routers.materials import ALLOWED_DOCUMENT_TYPES
 from app.services.notifications import notify_course_students
+from app.services.trash import linked_in_gradebook, move_to_trash
 
 
 router = APIRouter(tags=["assignments"])
@@ -361,19 +363,14 @@ async def delete_assignment(
     assignment = await _get_assignment_or_404(a_oid)
     _ensure_instructor_owns(assignment, instructor)
 
-    # Clean up the attached file from disk (best-effort).
-    if assignment.get("file_path"):
-        try:
-            full_path = os.path.join(settings.UPLOAD_DIR, assignment["file_path"])
-            if os.path.exists(full_path):
-                os.remove(full_path)
-        except OSError:
-            # Don't fail the request if the file can't be removed.
-            pass
-
-    await assignments_collection.delete_one({"_id": a_oid})
-    # Note: submissions tied to this assignment will be cleaned up in
-    # Step 4.10 when we build the submissions feature.
+    # Moved to the TRASH: the brief file and every student submission stay and come back with Restore.
+    used_by = await linked_in_gradebook(assignment["course_id"], assignment_id=str(a_oid))
+    if used_by:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"The gradebook item \"{used_by}\" uses this assignment — unlink it in Grades first, otherwise final grades would change.")
+    subs = await submissions_collection.count_documents({"assignment_id": a_oid})
+    await move_to_trash("assignment", assignment, instructor, course_id=assignment["course_id"],
+                        title=assignment["title"], owner_id=assignment["instructor_id"], summary=f"{subs} submissions")
     return None
 
 

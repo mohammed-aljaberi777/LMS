@@ -44,6 +44,7 @@ import WorkspacePremiumRoundedIcon from "@mui/icons-material/WorkspacePremiumRou
 import PublishedWithChangesRoundedIcon from "@mui/icons-material/PublishedWithChangesRounded";
 import AccountTreeRoundedIcon from "@mui/icons-material/AccountTreeRounded";
 import AlarmRoundedIcon from "@mui/icons-material/AlarmRounded";
+import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
 import EventBusyRoundedIcon from "@mui/icons-material/EventBusyRounded";
 
 import {
@@ -123,6 +124,11 @@ const TYPE_META = {
     Icon: EventBusyRoundedIcon,
     color: "warning.main",
     label: "Schedule change",
+  },
+  attendance: {
+    Icon: FactCheckRoundedIcon,
+    color: "warning.main",
+    label: "Attendance",
   },
 };
 

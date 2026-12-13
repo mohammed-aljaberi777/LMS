@@ -21,6 +21,9 @@ import CategoryRoundedIcon from "@mui/icons-material/CategoryRounded";
 import GradingRoundedIcon from "@mui/icons-material/GradingRounded";
 import FactCheckRoundedIcon from "@mui/icons-material/FactCheckRounded";
 import MarkEmailReadRoundedIcon from "@mui/icons-material/MarkEmailReadRounded";
+import DeleteOutlineRoundedIcon from "@mui/icons-material/DeleteOutlineRounded";
+import EventNoteRoundedIcon from "@mui/icons-material/EventNoteRounded";
+import HowToRegRoundedIcon from "@mui/icons-material/HowToRegRounded";
 
 export const NAV_ITEMS = [
   {
@@ -60,6 +63,18 @@ export const NAV_ITEMS = [
     roles: ["student", "instructor"],
   },
   {
+    label: "Attendance",
+    to: "/attendance",
+    Icon: HowToRegRoundedIcon,
+    roles: ["student", "instructor"],
+  },
+  {
+    label: "Deleted items",
+    to: "/trash",
+    Icon: DeleteOutlineRoundedIcon,
+    roles: ["instructor", "admin"],
+  },
+  {
     label: "Notifications",
     to: "/notifications",
     Icon: NotificationsRoundedIcon,
@@ -84,6 +99,13 @@ export const NAV_ITEMS = [
     label: "Grading Scale",
     to: "/admin/grading-scale",
     Icon: GradingRoundedIcon,
+    roles: ["admin"],
+    section: "Admin",
+  },
+  {
+    label: "Term & Attendance",
+    to: "/admin/attendance-policy",
+    Icon: EventNoteRoundedIcon,
     roles: ["admin"],
     section: "Admin",
   },

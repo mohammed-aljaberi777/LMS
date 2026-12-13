@@ -37,6 +37,7 @@ NotificationType = Literal[
     "new_project",       # a course project was published
     "session_reminder",  # a class starts soon
     "session_changed",   # a class was rescheduled or cancelled
+    "attendance",        # absence warnings, NG, medical report decisions
 ]
 
 

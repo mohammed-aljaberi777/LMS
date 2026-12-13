@@ -52,7 +52,7 @@ export default function CourseCard({
     handleMenuClose();
     if (
       window.confirm(
-        `Delete "${course.title}"? This permanently removes the course and its thumbnail.`,
+        `Move "${course.title}" to Deleted items? It disappears for students, but nothing is lost — you can restore it from Deleted items.`,
       )
     ) {
       onDelete?.(course);
@@ -108,6 +108,7 @@ export default function CourseCard({
             noWrap
           >
             {course.category || "Course"}
+            {course.archived_at && " · Archived"}
           </Typography>
           <Typography
             variant="h6"

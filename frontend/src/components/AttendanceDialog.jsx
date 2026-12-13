@@ -41,7 +41,12 @@ const STATUS = {
   late: { label: "Late", color: "warning" },
   partial: { label: "Partial", color: "info" },
   absent: { label: "Absent", color: "error" },
+  excused: { label: "Excused", color: "secondary" },
+  not_recorded: { label: "Not recorded", color: "default" },
+  live: { label: "In class now", color: "primary" },
+  upcoming: { label: "Upcoming", color: "default" },
 };
+const CHOICES = ["present", "late", "partial", "absent", "excused"];
 const time = (d) => (d ? new Date(d).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "—");
 
 export default function AttendanceDialog({ session, onClose }) {
@@ -104,8 +109,8 @@ export default function AttendanceDialog({ session, onClose }) {
         ) : (
           <Stack spacing={2}>
             <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1, alignItems: "center" }}>
-              {Object.entries(STATUS).map(([k, v]) => (
-                <Chip key={k} size="small" color={v.color} variant="outlined" label={`${v.label}: ${data.counts[k] ?? 0}`} />
+              {CHOICES.map((k) => (
+                <Chip key={k} size="small" color={STATUS[k].color} variant="outlined" label={`${STATUS[k].label}: ${data.counts[k] ?? 0}`} />
               ))}
               <Typography variant="caption" sx={{ color: "text.secondary", ml: "auto !important" }}>
                 You joined at {time(data.teacher_joined_at)}
@@ -144,7 +149,7 @@ export default function AttendanceDialog({ session, onClose }) {
                           </Stack>
                         )}>
                         <MenuItem value="auto"><em>Automatic ({STATUS[r.auto_status].label})</em></MenuItem>
-                        {Object.entries(STATUS).map(([k, v]) => <MenuItem key={k} value={k}>{v.label}</MenuItem>)}
+                        {CHOICES.map((k) => <MenuItem key={k} value={k}>{STATUS[k].label}</MenuItem>)}
                       </Select>
                     </TableCell>
                     <TableCell align="right">

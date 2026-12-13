@@ -71,8 +71,9 @@ export async function setTeamRoles(teamId, { leaderId = null, submitterId = null
 }
 // overflow=false: only full-size teams, leftovers stay unassigned.
 // overflow=true:  leftovers join random teams (may go over the max).
-export async function randomizeTeams(projectId, overflow = false) {
-  const { data } = await api.post(`/projects/${projectId}/teams/randomize`, { overflow });
+// mode: "full" (only full teams, leftovers wait) | "plus_one" (max one extra per team) | "small_team"
+export async function randomizeTeams(projectId, mode = "full") {
+  const { data } = await api.post(`/projects/${projectId}/teams/randomize`, { mode });
   return data;
 }
 export async function lockTeams(projectId, locked) {

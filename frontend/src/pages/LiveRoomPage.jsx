@@ -18,8 +18,9 @@ import { Alert, Box, Button, Chip, CircularProgress, Paper, Stack, Typography } 
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
 import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
 import ShieldRoundedIcon from "@mui/icons-material/ShieldRounded";
+import StopCircleRoundedIcon from "@mui/icons-material/StopCircleRounded";
 
-import { getJoinInfo } from "../api/liveSessions";
+import { endLiveSession, getJoinInfo } from "../api/liveSessions";
 import { apiError } from "../api/gradebooks";
 
 const scriptPromises = {};
@@ -45,6 +46,8 @@ export default function LiveRoomPage() {
   const { sessionId } = useParams();
   const navigate = useNavigate();
   const box = useRef(null);
+  const apiRef = useRef(null);
+  const [ending, setEnding] = useState(false);
   const [info, setInfo] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -73,6 +76,7 @@ export default function LiveRoomPage() {
             readOnlyName: true, // the name comes from the LMS account (inside the signed JWT) — nobody can rename themselves
           },
         });
+        apiRef.current = api;
         const leave = () => navigate(`/courses/${data.course_id}`);
         api.addListener("readyToClose", leave);
       } catch (err) {
@@ -84,10 +88,24 @@ export default function LiveRoomPage() {
     return () => {
       cancelled = true;
       api?.dispose(); // leave the meeting when the page closes
+      apiRef.current = null;
     };
   }, [sessionId, navigate]);
 
   const back = info ? `/courses/${info.course_id}` : "/home";
+
+  async function endForEveryone() {
+    if (!window.confirm("End the class for everyone? All students leave the meeting and can't join again.")) return;
+    setEnding(true);
+    try {
+      await endLiveSession(sessionId);              // 1) lock it on the server: no new tickets
+      apiRef.current?.executeCommand("endConference"); // 2) close the meeting for everyone in it
+      setTimeout(() => navigate(back), 1500);
+    } catch (err) {
+      setError(apiError(err, "Couldn't end the class."));
+      setEnding(false);
+    }
+  }
 
   return (
     <Stack spacing={2} sx={{ height: "calc(100vh - 120px)", minHeight: 480 }}>
@@ -97,6 +115,12 @@ export default function LiveRoomPage() {
         {info?.kind === "jaas" && (
           <Chip size="small" icon={<ShieldRoundedIcon />} color={info.is_moderator ? "primary" : "default"}
             label={info.is_moderator ? "You are the host" : "Signed in as you"} />
+        )}
+        {info?.kind === "jaas" && info.is_moderator && (
+          <Button size="small" variant="contained" color="error" startIcon={<StopCircleRoundedIcon />}
+            disabled={ending} onClick={endForEveryone}>
+            {ending ? "Ending…" : "End class for everyone"}
+          </Button>
         )}
       </Stack>
 

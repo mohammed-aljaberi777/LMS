@@ -250,7 +250,12 @@ export default function CreateLiveSessionDialog({ open, onClose, onCreate, sessi
           </Stack>
 
           {/* ---------- where ---------- */}
-          <ToggleButtonGroup exclusive fullWidth value={mode} onChange={(_, v) => v && setMode(v)}>
+          <ToggleButtonGroup exclusive fullWidth value={mode} onChange={(_, v) => {
+            if (!v) return;
+            // An in-person class that suddenly moves online: remind students fully (they need to notice!).
+            if (editing && v === "online" && session.mode === "in_person") setReminders([1440, 180, 10]);
+            setMode(v);
+          }}>
             <ToggleButton value="online" sx={{ gap: 1 }}><VideocamRoundedIcon fontSize="small" /> Online</ToggleButton>
             <ToggleButton value="in_person" sx={{ gap: 1 }}><MeetingRoomRoundedIcon fontSize="small" /> In person</ToggleButton>
           </ToggleButtonGroup>

@@ -5,7 +5,9 @@ POST   /courses          -> create a new course (instructor only) — multipart,
 GET    /courses          -> list all courses (any logged-in user)
 GET    /courses/{id}     -> get a single course (any logged-in user)
 PATCH  /courses/{id}     -> edit a course (owning instructor only)
-DELETE /courses/{id}     -> delete a course (owning instructor only)
+PUT    /courses/{id}/thumbnail  -> change the picture  ·  DELETE → remove it
+POST   /courses/{id}/archive    -> read-only, hidden from the catalogue  ·  /unarchive
+DELETE /courses/{id}     -> move to the TRASH (restorable — nothing is lost)
 """
 
 import os
@@ -27,7 +29,15 @@ from fastapi import (
 
 from app.config import settings
 from app.core.dependencies import get_current_user, require_instructor
-from app.database import courses_collection
+from app.database import (
+    assignments_collection,
+    courses_collection,
+    enrollments_collection,
+    project_submissions_collection,
+    projects_collection,
+    submissions_collection,
+)
+from app.services.trash import move_to_trash
 from app.models.course import CourseResponse, CourseUpdate
 
 
@@ -45,18 +55,23 @@ ALLOWED_THUMBNAIL_TYPES: dict[str, list[str]] = {
 # Helpers
 # ============================================================
 
+def thumbnail_url(course: dict[str, Any]) -> Optional[str]:
+    """The ONE place that turns the stored file name into a URL (used by every page)."""
+    return f"/static/thumbnails/{course['thumbnail_path']}" if course.get("thumbnail_path") else None
+
+
 def _course_doc_to_response(course: dict[str, Any]) -> CourseResponse:
+    archived = course.get("archived_at")
+    if archived is not None and archived.tzinfo is None:
+        archived = archived.replace(tzinfo=timezone.utc)
     return CourseResponse(
         id=str(course["_id"]),
         title=course["title"],
         description=course["description"],
         instructor_id=str(course["instructor_id"]),
         category=course.get("category"),
-        thumbnail_url=(
-            f"/static/thumbnails/{course['thumbnail_path']}"
-            if course.get("thumbnail_path")
-            else None
-        ),
+        thumbnail_url=thumbnail_url(course),
+        archived_at=archived,
         created_at=course["created_at"],
     )
 
@@ -150,7 +165,7 @@ async def create_course(
     summary="List courses with optional search and category filter",
 )
 async def list_courses(
-    _user: Annotated[dict[str, Any], Depends(get_current_user)],
+    user: Annotated[dict[str, Any], Depends(get_current_user)],
     search: Optional[str] = None,
     category: Optional[str] = None,
 ) -> list[CourseResponse]:
@@ -176,6 +191,8 @@ async def list_courses(
 
     cursor = courses_collection.find(query).sort("created_at", -1)
     docs = await cursor.to_list(length=None)
+    # Archived courses leave the catalogue; their teacher (and the admin) still see them.
+    docs = [c for c in docs if not c.get("archived_at") or user["role"] == "admin" or c["instructor_id"] == user["_id"]]
     return [_course_doc_to_response(c) for c in docs]
 
 
@@ -241,38 +258,91 @@ async def update_course(
     return _course_doc_to_response(course)
 
 
+async def _owned_course(course_id: str, instructor: dict[str, Any]) -> dict[str, Any]:
+    course = await courses_collection.find_one({"_id": _parse_object_id(course_id, "course id")})
+    if course is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Course not found.")
+    if course["instructor_id"] != instructor["_id"] and instructor["role"] != "admin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You can only change courses you own.")
+    return course
+
+
+@router.put("/{course_id}/thumbnail", response_model=CourseResponse, summary="Change the course picture (owner)")
+async def change_thumbnail(
+    course_id: str,
+    thumbnail: Annotated[UploadFile, File()],
+    instructor: Annotated[dict[str, Any], Depends(require_instructor)],
+) -> CourseResponse:
+    course = await _owned_course(course_id, instructor)
+    new_name = await _save_thumbnail_or_none(thumbnail)   # validated: type, extension, size
+    if not new_name:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose an image.")
+    await courses_collection.update_one({"_id": course["_id"]}, {"$set": {"thumbnail_path": new_name}})
+    _remove_thumbnail_file(course.get("thumbnail_path"))
+    course["thumbnail_path"] = new_name
+    return _course_doc_to_response(course)
+
+
+@router.delete("/{course_id}/thumbnail", response_model=CourseResponse, summary="Remove the course picture (owner)")
+async def remove_thumbnail(course_id: str, instructor: Annotated[dict[str, Any], Depends(require_instructor)]) -> CourseResponse:
+    course = await _owned_course(course_id, instructor)
+    await courses_collection.update_one({"_id": course["_id"]}, {"$set": {"thumbnail_path": None}})
+    _remove_thumbnail_file(course.get("thumbnail_path"))
+    course["thumbnail_path"] = None
+    return _course_doc_to_response(course)
+
+
+def _remove_thumbnail_file(name: Optional[str]) -> None:
+    if not name:
+        return
+    try:
+        full = os.path.join(settings.THUMBNAIL_DIR, name)
+        if os.path.exists(full):
+            os.remove(full)
+    except OSError:
+        pass
+
+
+@router.post("/{course_id}/archive", response_model=CourseResponse, summary="Archive: read-only, hidden from the catalogue")
+async def archive_course(course_id: str, instructor: Annotated[dict[str, Any], Depends(require_instructor)]) -> CourseResponse:
+    """End of semester: students keep seeing the course and their grades, but nothing new can be
+    submitted and nobody new can enrol. Undo with /unarchive."""
+    course = await _owned_course(course_id, instructor)
+    if not course.get("archived_at"):
+        course["archived_at"] = datetime.now(timezone.utc)
+        await courses_collection.update_one({"_id": course["_id"]}, {"$set": {"archived_at": course["archived_at"]}})
+    return _course_doc_to_response(course)
+
+
+@router.post("/{course_id}/unarchive", response_model=CourseResponse, summary="Make an archived course active again")
+async def unarchive_course(course_id: str, instructor: Annotated[dict[str, Any], Depends(require_instructor)]) -> CourseResponse:
+    course = await _owned_course(course_id, instructor)
+    await courses_collection.update_one({"_id": course["_id"]}, {"$set": {"archived_at": None}})
+    course["archived_at"] = None
+    return _course_doc_to_response(course)
+
+
 @router.delete(
     "/{course_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete a course (owning instructor only)",
+    summary="Move a course to the trash (owner) — restorable, nothing is lost",
 )
 async def delete_course(
     course_id: str,
     instructor: Annotated[dict[str, Any], Depends(require_instructor)],
 ) -> None:
-    course_oid = _parse_object_id(course_id, "course id")
-    course = await courses_collection.find_one({"_id": course_oid})
-    if course is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Course not found.",
-        )
-    if course["instructor_id"] != instructor["_id"]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You can only delete courses you own.",
-        )
-
-    # Best-effort thumbnail cleanup.
-    if course.get("thumbnail_path"):
-        try:
-            full_path = os.path.join(
-                settings.THUMBNAIL_DIR, course["thumbnail_path"]
-            )
-            if os.path.exists(full_path):
-                os.remove(full_path)
-        except OSError:
-            pass
-
-    await courses_collection.delete_one({"_id": course_oid})
+    """
+    The course leaves every list and page, but NOTHING is erased: enrolments,
+    submissions, grades, projects... all stay and come back with "Restore".
+    Only an admin can delete it forever from the trash.
+    """
+    course = await _owned_course(course_id, instructor)
+    cid = course["_id"]
+    students = await enrollments_collection.count_documents({"course_id": cid})
+    a_ids = [a["_id"] async for a in assignments_collection.find({"course_id": cid}, {"_id": 1})]
+    p_ids = [p["_id"] async for p in projects_collection.find({"course_id": cid}, {"_id": 1})]
+    work = (await submissions_collection.count_documents({"assignment_id": {"$in": a_ids}})
+            + await project_submissions_collection.count_documents({"project_id": {"$in": p_ids}}))
+    await move_to_trash("course", course, instructor, course_id=cid, title=course["title"],
+                        owner_id=course["instructor_id"], summary=f"{students} students · {work} submissions")
     return None

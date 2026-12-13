@@ -42,6 +42,11 @@ project_peer_reviews_collection = db["project_peer_reviews"] # one per (round, r
 email_outbox_collection = db["email_outbox"]               # every email: queued → sent / skipped / failed
 attendance_events_collection = db["attendance_events"]     # JaaS webhooks: who joined / left which class, when
 attendance_overrides_collection = db["attendance_overrides"] # teacher corrections, one per (session, student)
+trash_collection = db["trash"]                             # deleted courses / projects / assignments (restorable)
+app_settings_collection = db["app_settings"]               # university-wide settings (term, absence rules)
+attendance_checkins_collection = db["attendance_checkins"] # in-person QR / code check-ins, one per (class, student)
+attendance_warnings_collection = db["attendance_warnings"] # absence warnings already sent (never twice)
+attendance_excuses_collection = db["attendance_excuses"]   # medical reports uploaded by students
 
 
 async def create_indexes() -> None:
@@ -94,6 +99,12 @@ async def create_indexes() -> None:
     await attendance_events_collection.create_index("idempotency_key", unique=True)
     await attendance_events_collection.create_index([("session_id", 1), ("at", 1)])
     await attendance_overrides_collection.create_index([("session_id", 1), ("student_id", 1)], unique=True)
+    await trash_collection.create_index([("owner_id", 1), ("deleted_at", -1)])
+    await trash_collection.create_index("course_id")
+    await attendance_checkins_collection.create_index([("session_id", 1), ("student_id", 1)], unique=True)
+    await attendance_warnings_collection.create_index([("course_id", 1), ("student_id", 1), ("level", 1)], unique=True)
+    await attendance_excuses_collection.create_index([("session_id", 1), ("student_id", 1)], unique=True)
+    await attendance_excuses_collection.create_index([("course_id", 1), ("status", 1)])
 
 
 # Default categories seeded on startup. Idempotent — only inserts missing names.
